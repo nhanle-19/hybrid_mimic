@@ -165,6 +165,50 @@ def test_flat_task_enables_motion_library_command():
     assert ast.literal_eval(assignment.value) is True
 
 
+def test_flat_resample_materializes_only_reset_environments():
+    tree = ast.parse((SOURCE/'tasks/tracking/config/t1/motion.py').read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FlatMotionCommand')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_resample_command')
+
+    def sample_uniform(low, high, shape, device=None):
+        return torch.zeros(shape, device=device)
+
+    namespace = {
+        'torch': torch,
+        'sample_uniform': sample_uniform,
+        'quat_from_euler_xyz': lambda x, y, z: torch.stack((torch.ones_like(x), x, y, z), dim=-1),
+        'quat_mul': lambda delta, value: value,
+    }
+    exec(compile(ast.Module(body=[method], type_ignores=[]), '<flat_resample>', 'exec'), namespace)
+    writes = {}
+    robot = NS(
+        data=NS(soft_joint_pos_limits=torch.tensor([[[-10., 10.], [-10., 10.]]] * 4)),
+        write_joint_state_to_sim=lambda pos, vel, env_ids: writes.update(joint=(pos, vel, env_ids)),
+        write_root_state_to_sim=lambda state, env_ids: writes.update(root=(state, env_ids)),
+    )
+    motion = NS(
+        body_pos_w=torch.arange(30., dtype=torch.float).reshape(5, 2, 3),
+        body_quat_w=torch.tensor([[[1., 0., 0., 0.]] * 2] * 5),
+        body_lin_vel_w=torch.zeros(5, 2, 3),
+        body_ang_vel_w=torch.zeros(5, 2, 3),
+        joint_pos=torch.arange(10., dtype=torch.float).reshape(5, 2),
+        joint_vel=torch.zeros(5, 2),
+    )
+    cmd = NS(
+        time_steps=torch.tensor([0, 1, 2, 3]), motion=motion, robot=robot, device='cpu', ankle_joint_ids=[0, 1],
+        cfg=NS(pose_range={}, velocity_range={}, joint_position_range=(0., 0.)),
+        _env=NS(scene=NS(env_origins=torch.zeros(4, 3))),
+        _adaptive_sampling=lambda env_ids: None,
+    )
+    env_ids = torch.tensor([1, 3])
+    namespace['_resample_command'](cmd, env_ids)
+    assert writes['joint'][0].shape == (2, 2)
+    assert torch.equal(writes['joint'][0], motion.joint_pos[[1, 3]])
+    assert torch.equal(writes['joint'][2], env_ids)
+    assert writes['root'][0].shape == (2, 13)
+    assert torch.equal(writes['root'][1], env_ids)
+
+
 def test_bundled_motions_have_expected_identity_and_order():
     motion = library.MotionLibrary(ROOT/'retargeted_motion/training_list')
     config = json.loads((ROOT/'configs/contact_training_sources.json').read_text())
