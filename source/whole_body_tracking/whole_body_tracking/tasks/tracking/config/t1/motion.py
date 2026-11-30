@@ -1,55 +1,114 @@
-"""Motion command variants for the flat BeyondMimic baseline."""
+"""Clip selection for the original flat BeyondMimic motion command."""
+
+import math
+from collections.abc import Sequence
 
 import torch
 
-from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform
 from whole_body_tracking.tasks.tracking.mdp.commands import MotionCommand
 
 
 class FlatMotionCommand(MotionCommand):
-    """Enable balanced multi-clip sampling for flat policy training."""
+    """Keep baseline resets and tracking, adding balanced sampling for motion folders."""
 
     supports_motion_library = True
 
-    def _resample_command(self, env_ids):
-        """Reset only the failed environments instead of materializing all 4096 references."""
-        if len(env_ids) == 0:
-            return
-        self._adaptive_sampling(env_ids)
-        frames = self.time_steps[env_ids]
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        if self.motion.num_clips > 1:
+            self._configure_motion_library_sampling(env.step_dt)
 
-        root_pos = self.motion.body_pos_w[frames, 0] + self._env.scene.env_origins[env_ids]
-        root_ori = self.motion.body_quat_w[frames, 0].clone()
-        root_lin_vel = self.motion.body_lin_vel_w[frames, 0].clone()
-        root_ang_vel = self.motion.body_ang_vel_w[frames, 0].clone()
+    def _adaptive_sampling(self, env_ids):
+        if self.motion.num_clips == 1:
+            return super()._adaptive_sampling(env_ids)
+        return self._adaptive_library_sampling(env_ids)
 
-        pose_ranges = torch.tensor(
-            [self.cfg.pose_range.get(key, (0., 0.)) for key in ('x', 'y', 'z', 'roll', 'pitch', 'yaw')],
-            device=self.device,
+    def _advance_time_steps(self):
+        if self.motion.num_clips == 1:
+            return super()._advance_time_steps()
+        starts, lengths = self.motion.clip_bounds(self.time_steps)
+        next_frames = self.time_steps + 1
+        ended = next_frames >= starts + lengths
+        # Keep ended clips on their last valid frame until the inherited reset
+        # samples their next clip. Failure-bin lookups must not enter a neighbor.
+        self.time_steps.copy_(torch.minimum(next_frames, starts + lengths - 1))
+        return torch.where(ended)[0]
+
+    def _configure_motion_library_sampling(self, step_dt: float):
+        counts = [int((end - start) * step_dt) + 1 for start, end in self.motion.clip_slices]
+        self.clip_bin_slices = []
+        frame_bins, bin_clips, local_bins, counts_per_bin = [], [], [], []
+        offset = 0
+        for clip, ((start, end), count) in enumerate(zip(self.motion.clip_slices, counts)):
+            self.clip_bin_slices.append((offset, offset + count))
+            frame_bins.append(torch.arange(end - start, device=self.device) * count // (end - start) + offset)
+            bin_clips.extend([clip] * count)
+            local_bins.extend(range(count))
+            counts_per_bin.extend([count] * count)
+            offset += count
+        self.frame_bins = torch.cat(frame_bins)
+        self.bin_clips = torch.tensor(bin_clips, device=self.device)
+        self.local_bins = torch.tensor(local_bins, device=self.device)
+        self.counts_per_bin = torch.tensor(counts_per_bin, device=self.device)
+        self.clip_bin_starts = torch.tensor(
+            [start for start, _ in self.clip_bin_slices], dtype=torch.long, device=self.device
         )
-        samples = sample_uniform(pose_ranges[:, 0], pose_ranges[:, 1], (len(env_ids), 6), device=self.device)
-        root_pos += samples[:, :3]
-        root_ori = quat_mul(quat_from_euler_xyz(samples[:, 3], samples[:, 4], samples[:, 5]), root_ori)
+        self.bin_count = offset
+        self.bin_failed_count = torch.zeros(offset, device=self.device)
+        self._current_bin_failed = torch.zeros_like(self.bin_failed_count)
+        print('[INFO] Equal-probability motion library: ' + ', '.join(
+            f'{name} ({end - start} frames)'
+            for name, (start, end) in zip(self.motion.clip_names, self.motion.clip_slices)
+        ), flush=True)
 
-        velocity_ranges = torch.tensor(
-            [self.cfg.velocity_range.get(key, (0., 0.)) for key in ('x', 'y', 'z', 'roll', 'pitch', 'yaw')],
-            device=self.device,
-        )
-        samples = sample_uniform(
-            velocity_ranges[:, 0], velocity_ranges[:, 1], (len(env_ids), 6), device=self.device
-        )
-        root_lin_vel += samples[:, :3]
-        root_ang_vel += samples[:, 3:]
+    def _adaptive_library_sampling(self, env_ids: Sequence[int]):
+        """Sample clips uniformly, then adapt the phase distribution inside each clip."""
+        start_probability = self.cfg.start_from_beginning_probability
+        if not 0. <= start_probability <= 1.:
+            raise ValueError('start_from_beginning_probability must lie in [0, 1]')
+        episode_failed = self._env.termination_manager.terminated[env_ids]
+        if torch.any(episode_failed):
+            fail_bins = self.frame_bins[self.time_steps[env_ids]][episode_failed]
+            self._current_bin_failed += torch.bincount(fail_bins, minlength=self.bin_count)
 
-        joint_pos = self.motion.joint_pos[frames].clone()
-        joint_vel = self.motion.joint_vel[frames].clone()
-        joint_offset = sample_uniform(*self.cfg.joint_position_range, joint_pos.shape, joint_pos.device)
-        joint_offset[:, self.ankle_joint_ids] *= 1.
-        joint_pos += joint_offset
-        limits = self.robot.data.soft_joint_pos_limits[env_ids]
-        joint_pos = torch.clip(joint_pos, limits[:, :, 0], limits[:, :, 1])
+        if self.cfg.adaptive_kernel_size == 1:
+            # The flat task uses a one-bin kernel. Normalize all clips with two
+            # scatter operations instead of launching a separate GPU reduction
+            # for every clip on every reset.
+            weights = self.bin_failed_count + self.cfg.adaptive_uniform_ratio / self.counts_per_bin
+            clip_totals = torch.zeros(self.motion.num_clips, device=self.device)
+            clip_totals.scatter_add_(0, self.bin_clips, weights)
+            sampling_probabilities = weights / clip_totals[self.bin_clips] / self.motion.num_clips
+        else:
+            pieces = []
+            for start, end in self.clip_bin_slices:
+                weights = self.bin_failed_count[start:end] + self.cfg.adaptive_uniform_ratio / (end - start)
+                weights = torch.nn.functional.pad(
+                    weights[None, None], (0, self.cfg.adaptive_kernel_size - 1), mode='replicate'
+                )
+                weights = torch.nn.functional.conv1d(weights, self.kernel[None, None]).flatten()
+                pieces.append(weights / weights.sum() / self.motion.num_clips)
+            sampling_probabilities = torch.cat(pieces)
+        sampled_bins = torch.multinomial(sampling_probabilities, len(env_ids), replacement=True)
+        clips = self.bin_clips[sampled_bins]
+        lengths = self.motion.clip_lengths[clips]
+        starts = self.motion.clip_starts[clips]
+        frames = (
+            (self.local_bins[sampled_bins] + torch.rand(len(env_ids), device=self.device))
+            / self.counts_per_bin[sampled_bins]
+            * (lengths - 1)
+        ).long()
+        if start_probability > 0.:
+            frames = torch.where(
+                torch.rand(len(env_ids), device=self.device) < start_probability, 0, frames
+            )
+        self.time_steps[env_ids] = starts + frames
 
-        self.robot.write_joint_state_to_sim(joint_pos, joint_vel, env_ids=env_ids)
-        self.robot.write_root_state_to_sim(
-            torch.cat([root_pos, root_ori, root_lin_vel, root_ang_vel], dim=-1), env_ids=env_ids
-        )
+        sampling_probabilities *= 1. - start_probability
+        sampling_probabilities[self.clip_bin_starts] += start_probability / self.motion.num_clips
+        entropy = -(sampling_probabilities * (sampling_probabilities + 1e-12).log()).sum()
+        entropy /= math.log(self.bin_count)
+        maximum, index = sampling_probabilities.max(0)
+        self.metrics['sampling_entropy'][:] = entropy
+        self.metrics['sampling_top1_prob'][:] = maximum
+        self.metrics['sampling_top1_bin'][:] = index.float() / self.bin_count

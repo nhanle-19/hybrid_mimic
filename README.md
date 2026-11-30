@@ -901,9 +901,22 @@ python scripts/rsl_rl/train.py \
 
 This runs 30,000 iterations. For the right side-step, use
 `retargeted_motion/training_list/21_side_step_right.npz` and run name
-`flat_side_step_right`. Flat training currently accepts a single NPZ; passing
-the full `training_list/` folder requires multi-motion support to be added to
-this task.
+`flat_side_step_right`.
+
+For multiple motions in one flat policy, use
+`--motion_dir retargeted_motion/training_failure14 --run_name flat_failure14`
+instead of the single motion file and run name above. The full
+`retargeted_motion/training_list` folder is also supported. Each reset selects
+a clip with equal probability, then samples a phase adaptively within that
+clip. Set `--start_from_beginning_probability 0.2` to start 20% of attempts at
+the selected clip's first frame; the flat default remains 0.0.
+
+Flat training uses the original baseline reset, tracking, rewards, and PPO
+implementation. Its motion command adds clip selection and resampling at each
+clip boundary. Single-clip runs retain the original sampling and advancement.
+The multi-clip boundary handling is specific to flat training and does not
+change FORCE's reference advancement. Multi-motion support does not establish
+the same throughput or learning speed as a single-motion run.
 
 For a short pipeline check, use
 `--num_envs 64 --max_iterations 20 --run_name pd_pipeline_check` instead.

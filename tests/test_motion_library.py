@@ -71,9 +71,9 @@ def motion_class(motion):
     return ns['WBCForceTrainingMotion']
 
 
-def base_library_methods():
-    tree = ast.parse((SOURCE/'tasks/tracking/mdp/commands.py').read_text())
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MotionCommand')
+def flat_library_methods():
+    tree = ast.parse((SOURCE/'tasks/tracking/config/t1/motion.py').read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FlatMotionCommand')
     names = {'_configure_motion_library_sampling', '_adaptive_library_sampling'}
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     namespace = {'torch': torch, 'math': math, 'Sequence': list}
@@ -108,7 +108,7 @@ def test_flat_sampler_balances_clips_and_never_crosses_boundaries(tmp_path):
     write_clip(tmp_path/'short.npz', 100)
     write_clip(tmp_path/'long.npz', 1000)
     motion = library.MotionLibrary(tmp_path)
-    methods = base_library_methods()
+    methods = flat_library_methods()
     env_count = 20000
     cmd = NS(
         motion=motion,
@@ -136,7 +136,7 @@ def test_flat_sampler_keeps_per_clip_probability_normalized(tmp_path):
     write_clip(tmp_path/'short.npz', 100)
     write_clip(tmp_path/'long.npz', 1000)
     motion = library.MotionLibrary(tmp_path)
-    methods = base_library_methods()
+    methods = flat_library_methods()
     count = 50000
     cmd = NS(
         motion=motion,
@@ -165,48 +165,105 @@ def test_flat_task_enables_motion_library_command():
     assert ast.literal_eval(assignment.value) is True
 
 
-def test_flat_resample_materializes_only_reset_environments():
-    tree = ast.parse((SOURCE/'tasks/tracking/config/t1/motion.py').read_text())
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FlatMotionCommand')
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_resample_command')
-
-    def sample_uniform(low, high, shape, device=None):
-        return torch.zeros(shape, device=device)
-
+def command_update_classes():
+    """Exercise the real parent/child update chain without launching the simulator."""
+    tree = ast.parse((SOURCE/'tasks/tracking/mdp/commands.py').read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MotionCommand')
+    cls.bases = []
+    cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in
+                {'_advance_time_steps', '_update_command', '_resample_command', '_adaptive_sampling'}]
     namespace = {
-        'torch': torch,
-        'sample_uniform': sample_uniform,
-        'quat_from_euler_xyz': lambda x, y, z: torch.stack((torch.ones_like(x), x, y, z), dim=-1),
-        'quat_mul': lambda delta, value: value,
+        'torch': torch, 'math': math, 'Sequence': list,
+        # These fixtures use identity orientations; geometry is not under test.
+        'quat_inv': lambda q: q,
+        'quat_mul': lambda a, b: b,
+        'yaw_quat': lambda q: q,
+        'quat_apply': lambda q, v: v,
+        'sample_uniform': lambda low, high, shape, device=None: low + (high-low)*torch.rand(shape, device=device),
     }
-    exec(compile(ast.Module(body=[method], type_ignores=[]), '<flat_resample>', 'exec'), namespace)
-    writes = {}
-    robot = NS(
-        data=NS(soft_joint_pos_limits=torch.tensor([[[-10., 10.], [-10., 10.]]] * 4)),
-        write_joint_state_to_sim=lambda pos, vel, env_ids: writes.update(joint=(pos, vel, env_ids)),
-        write_root_state_to_sim=lambda state, env_ids: writes.update(root=(state, env_ids)),
-    )
-    motion = NS(
-        body_pos_w=torch.arange(30., dtype=torch.float).reshape(5, 2, 3),
-        body_quat_w=torch.tensor([[[1., 0., 0., 0.]] * 2] * 5),
-        body_lin_vel_w=torch.zeros(5, 2, 3),
-        body_ang_vel_w=torch.zeros(5, 2, 3),
-        joint_pos=torch.arange(10., dtype=torch.float).reshape(5, 2),
-        joint_vel=torch.zeros(5, 2),
-    )
-    cmd = NS(
-        time_steps=torch.tensor([0, 1, 2, 3]), motion=motion, robot=robot, device='cpu', ankle_joint_ids=[0, 1],
-        cfg=NS(pose_range={}, velocity_range={}, joint_position_range=(0., 0.)),
-        _env=NS(scene=NS(env_origins=torch.zeros(4, 3))),
-        _adaptive_sampling=lambda env_ids: None,
-    )
-    env_ids = torch.tensor([1, 3])
-    namespace['_resample_command'](cmd, env_ids)
-    assert writes['joint'][0].shape == (2, 2)
-    assert torch.equal(writes['joint'][0], motion.joint_pos[[1, 3]])
-    assert torch.equal(writes['joint'][2], env_ids)
-    assert writes['root'][0].shape == (2, 13)
-    assert torch.equal(writes['root'][1], env_ids)
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), '<motion_update>', 'exec'), namespace)
+    namespace['WBCACCTrainingMotion'] = namespace['MotionCommand']
+    for path in ('t1/motion.py', 't1_wbc_force/motion.py'):
+        tree = ast.parse((SOURCE/'tasks/tracking/config'/path).read_text())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
+        exec(compile(ast.Module(body=[cls], type_ignores=[]), '<motion_subclass>', 'exec'), namespace)
+    return namespace
+
+
+def update_fixture(cls, motion, frames):
+    cmd = cls.__new__(cls)
+    cmd.motion = motion
+    cmd.time_steps = torch.tensor(frames)
+    count = len(frames)
+    cmd.device = 'cpu'
+    cmd.cfg = NS(body_names=['root'], adaptive_alpha=.001)
+    cmd.anchor_pos_w = cmd.robot_anchor_pos_w = torch.zeros(count, 3)
+    cmd.anchor_quat_w = cmd.robot_anchor_quat_w = torch.tensor([[1., 0., 0., 0.]] * count)
+    cmd.body_pos_w = cmd.anchor_pos_w[:, None]
+    cmd.body_quat_w = cmd.anchor_quat_w[:, None]
+    cmd.bin_failed_count = torch.zeros(1)
+    cmd._current_bin_failed = torch.zeros(1)
+    return cmd
+
+
+def test_flat_updates_reset_each_clip_at_its_own_boundary(tmp_path):
+    for name in ('a', 'b', 'c'):
+        write_clip(tmp_path/f'{name}.npz', 3)
+    motion = library.MotionLibrary(tmp_path)
+    classes = command_update_classes()
+    cmd = update_fixture(classes['FlatMotionCommand'], motion, [0, 2, 3, 5, 8])
+    resets = []
+
+    def resample(ids):
+        resets.append((ids.tolist(), cmd.time_steps[ids].tolist()))
+        cmd.time_steps[ids] = 0
+
+    cmd._resample_command = resample
+    cmd._update_command()
+    assert resets == [([1, 3, 4], [2, 5, 8])]
+    assert cmd.time_steps.tolist() == [1, 0, 4, 0, 0]
+
+
+def test_force_frame_zero_starts_do_not_resample_again_in_parent(tmp_path):
+    for name in ('a', 'b', 'c'):
+        write_clip(tmp_path/f'{name}.npz', 3)
+    motion = library.MotionLibrary(tmp_path)
+    classes = command_update_classes()
+    cmd = update_fixture(classes['WBCForceTrainingMotion'], motion, [0, 3, 6, 4])
+    cmd._env = NS(episode_length_buf=torch.tensor([0, 0, 0, 5]))
+    resets = []
+    cmd._resample_command = lambda ids: resets.extend(ids.tolist())
+    cmd._update_command()
+    assert resets == []
+    assert cmd.time_steps.tolist() == [0, 3, 6, 5]
+    cmd._env.episode_length_buf += 1
+    cmd._update_command()
+    assert resets == []
+    assert cmd.time_steps.tolist() == [1, 4, 7, 5]
+
+
+def test_flat_single_clip_uses_baseline_sampling_reset_and_advance(tmp_path):
+    write_clip(tmp_path/'a.npz', 100)
+    motion = library.MotionLibrary(tmp_path/'a.npz')
+    classes = command_update_classes()
+    base, flat = classes['MotionCommand'], classes['FlatMotionCommand']
+    assert flat._resample_command is base._resample_command
+    outcomes = []
+    for cls in (base, flat):
+        cmd = update_fixture(cls, motion, [0, 98, 99])
+        cmd.cfg = NS(start_from_beginning_probability=.2, adaptive_uniform_ratio=.1, adaptive_kernel_size=1)
+        cmd.kernel = torch.ones(1)
+        cmd.bin_count = 3
+        cmd.bin_failed_count = torch.tensor([1., 2., 3.])
+        cmd._current_bin_failed = torch.zeros(3)
+        cmd._env = NS(termination_manager=NS(terminated=torch.tensor([False, True, False])))
+        cmd.metrics = {k: torch.zeros(3) for k in ('sampling_entropy', 'sampling_top1_prob', 'sampling_top1_bin')}
+        ended = cmd._advance_time_steps()
+        torch.manual_seed(42)
+        cmd._adaptive_sampling(torch.arange(3))
+        outcomes.append((ended, cmd.time_steps, cmd._current_bin_failed))
+    for actual, expected in zip(outcomes[1], outcomes[0]):
+        torch.testing.assert_close(actual, expected)
 
 
 def test_bundled_motions_have_expected_identity_and_order():

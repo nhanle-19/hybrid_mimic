@@ -32,10 +32,12 @@
   `train.py` currently defaults to WBC-FORCE, which is a separate task.
 - `Tracking-Hybrid-T1-v0` is the separate centroidal-hybrid task. Do not
   substitute it or WBC-FORCE for the flat baseline.
-- Flat training currently supports one motion per run. For side-step training,
+- Flat training supports a single NPZ or a compatible motion folder. For side-step training,
   use `retargeted_motion/training_list/20_side_step_left.npz` or
-  `retargeted_motion/training_list/21_side_step_right.npz`. Multi-motion flat
-  training requires implementation changes; a folder is not currently supported.
+  `retargeted_motion/training_list/21_side_step_right.npz`. For multiple motions,
+  use `--motion_dir retargeted_motion/training_failure14` or the full
+  `retargeted_motion/training_list`. Keep flat clip selection and boundary handling
+  in `FlatMotionCommand`; preserve the original shared reset and FORCE advancement.
 - Run from the repository root with `conda activate hybridmimic`. Include
   `CUDA_VISIBLE_DEVICES` when giving server launch commands. With one physical
   GPU exposed, use `--device cuda:0` regardless of its physical index.
