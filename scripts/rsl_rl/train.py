@@ -26,6 +26,10 @@ parser.add_argument("--task", type=str, default="Tracking-WBC-FORCE-T1-v0",
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
 parser.add_argument(
+    "--profile_env_steps", type=int, default=24,
+    help="Time environment stages for N steps after 24 warmup and N baseline steps (default: 24); 0 disables it.",
+)
+parser.add_argument(
     "--start_from_beginning_probability", type=float, default=None,
     help="Probability that a sampled motion clip starts at frame zero.",
 )
@@ -39,6 +43,8 @@ cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
+if args_cli.profile_env_steps < 0:
+    parser.error('--profile_env_steps must be nonnegative')
 
 # always enable cameras to record video
 if args_cli.video:
@@ -130,6 +136,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
+    if args_cli.profile_env_steps:
+        from whole_body_tracking.utils.env_step_profiler import EnvStepProfiler
+
+        EnvStepProfiler(env.unwrapped, pathlib.Path(log_dir) / 'performance_profile.json',
+                        steps=args_cli.profile_env_steps)
     # wrap for video recording
     if args_cli.video:
         video_kwargs = {

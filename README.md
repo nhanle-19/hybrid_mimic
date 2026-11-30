@@ -923,6 +923,18 @@ For a short pipeline check, use
 Check that PPO iterations complete with finite losses and checkpoints are saved
 under `logs/rsl_rl/t1_flat/`.
 
+Training profiles rollout collection automatically at startup. After 24 warmup
+steps and 24 baseline steps, it measures
+24 steps by stage, prints `[PROFILE]` timings, and saves `performance_profile.json`
+in the run directory. It then removes the instrumentation automatically.
+No extra argument is needed; use `--profile_env_steps 0` to disable profiling
+or a positive value to change the number of baseline and profiled steps.
+The report includes the actual GPU, motion count, physics settings, rendering
+flags, and loaded environment/motion source paths. Stage timing synchronizes
+CUDA and temporarily affects throughput; compare the uninstrumented baseline
+window separately. These timers cover environment steps, excluding policy
+inference and PPO updates.
+
 ## Record the reference motion
 
 Replay the converted training NPZ directly on T1 and record one full motion
