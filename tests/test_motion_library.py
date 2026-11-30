@@ -132,6 +132,31 @@ def test_flat_sampler_balances_clips_and_never_crosses_boundaries(tmp_path):
         assert (local < motion.clip_lengths[clip]).all()
 
 
+def test_flat_sampler_keeps_per_clip_probability_normalized(tmp_path):
+    write_clip(tmp_path/'short.npz', 100)
+    write_clip(tmp_path/'long.npz', 1000)
+    motion = library.MotionLibrary(tmp_path)
+    methods = base_library_methods()
+    count = 50000
+    cmd = NS(
+        motion=motion,
+        device='cpu',
+        cfg=NS(start_from_beginning_probability=0., adaptive_uniform_ratio=.1, adaptive_kernel_size=1),
+        kernel=torch.ones(1),
+        time_steps=torch.zeros(count, dtype=torch.long),
+        _env=NS(termination_manager=NS(terminated=torch.zeros(count, dtype=torch.bool))),
+        metrics={key: torch.zeros(count) for key in
+                 ('sampling_entropy', 'sampling_top1_prob', 'sampling_top1_bin')},
+    )
+    methods['_configure_motion_library_sampling'](cmd, .02)
+    cmd.bin_failed_count[-1] = 1.e6
+    torch.manual_seed(11)
+    methods['_adaptive_library_sampling'](cmd, torch.arange(count))
+    sampled_clips = motion.frame_clip_ids[cmd.time_steps]
+    proportions = torch.bincount(sampled_clips, minlength=2).float() / count
+    assert torch.allclose(proportions, torch.tensor([.5, .5]), atol=.015)
+
+
 def test_flat_task_enables_motion_library_command():
     tree = ast.parse((SOURCE/'tasks/tracking/config/t1/motion.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FlatMotionCommand')

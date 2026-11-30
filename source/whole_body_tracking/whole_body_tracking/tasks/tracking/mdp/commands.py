@@ -293,6 +293,9 @@ class MotionCommand(CommandTerm):
         self.bin_clips = torch.tensor(bin_clips, device=self.device)
         self.local_bins = torch.tensor(local_bins, device=self.device)
         self.counts_per_bin = torch.tensor(counts_per_bin, device=self.device)
+        self.clip_bin_starts = torch.tensor(
+            [start for start, _ in self.clip_bin_slices], dtype=torch.long, device=self.device
+        )
         self.bin_count = offset
         self.bin_failed_count = torch.zeros(offset, device=self.device)
         self._current_bin_failed = torch.zeros_like(self.bin_failed_count)
@@ -311,15 +314,24 @@ class MotionCommand(CommandTerm):
             fail_bins = self.frame_bins[self.time_steps[env_ids]][episode_failed]
             self._current_bin_failed += torch.bincount(fail_bins, minlength=self.bin_count)
 
-        pieces = []
-        for start, end in self.clip_bin_slices:
-            weights = self.bin_failed_count[start:end] + self.cfg.adaptive_uniform_ratio / (end - start)
-            weights = torch.nn.functional.pad(
-                weights[None, None], (0, self.cfg.adaptive_kernel_size - 1), mode='replicate'
-            )
-            weights = torch.nn.functional.conv1d(weights, self.kernel[None, None]).flatten()
-            pieces.append(weights / weights.sum() / self.motion.num_clips)
-        sampling_probabilities = torch.cat(pieces)
+        if self.cfg.adaptive_kernel_size == 1:
+            # The flat task uses a one-bin kernel. Normalize all clips with two
+            # scatter operations instead of launching a separate GPU reduction
+            # for every clip on every reset.
+            weights = self.bin_failed_count + self.cfg.adaptive_uniform_ratio / self.counts_per_bin
+            clip_totals = torch.zeros(self.motion.num_clips, device=self.device)
+            clip_totals.scatter_add_(0, self.bin_clips, weights)
+            sampling_probabilities = weights / clip_totals[self.bin_clips] / self.motion.num_clips
+        else:
+            pieces = []
+            for start, end in self.clip_bin_slices:
+                weights = self.bin_failed_count[start:end] + self.cfg.adaptive_uniform_ratio / (end - start)
+                weights = torch.nn.functional.pad(
+                    weights[None, None], (0, self.cfg.adaptive_kernel_size - 1), mode='replicate'
+                )
+                weights = torch.nn.functional.conv1d(weights, self.kernel[None, None]).flatten()
+                pieces.append(weights / weights.sum() / self.motion.num_clips)
+            sampling_probabilities = torch.cat(pieces)
         sampled_bins = torch.multinomial(sampling_probabilities, len(env_ids), replacement=True)
         clips = self.bin_clips[sampled_bins]
         lengths = self.motion.clip_lengths[clips]
@@ -336,8 +348,7 @@ class MotionCommand(CommandTerm):
         self.time_steps[env_ids] = starts + frames
 
         sampling_probabilities *= 1. - start_probability
-        for start, _ in self.clip_bin_slices:
-            sampling_probabilities[start] += start_probability / self.motion.num_clips
+        sampling_probabilities[self.clip_bin_starts] += start_probability / self.motion.num_clips
         entropy = -(sampling_probabilities * (sampling_probabilities + 1e-12).log()).sum()
         entropy /= math.log(self.bin_count)
         maximum, index = sampling_probabilities.max(0)
