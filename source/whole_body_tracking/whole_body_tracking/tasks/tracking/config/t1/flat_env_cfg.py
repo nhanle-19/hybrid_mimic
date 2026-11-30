@@ -8,6 +8,7 @@ from whole_body_tracking.robots.t1 import (
 )
 from whole_body_tracking.tasks.tracking.config.t1.agents.rsl_rl_ppo_cfg import LOW_FREQ_SCALE
 from whole_body_tracking.tasks.tracking.tracking_env_cfg import TrackingEnvCfg, TrackingEnvEvalCfg
+from .motion import FlatMotionCommand
 
 @configclass
 class T1FlatEnvCfg(TrackingEnvCfg):
@@ -39,6 +40,7 @@ class T1FlatEnvCfg(TrackingEnvCfg):
         ]
         self.commands.motion.eef_names = list(T1_END_EFFECTOR_BODY_NAMES)
         self.commands.motion.ankle_names = list(T1_ANKLE_JOINT_NAMES)
+        self.commands.motion.class_type = FlatMotionCommand
 
 @configclass
 class T1FlatEnvEvalCfg(TrackingEnvEvalCfg):

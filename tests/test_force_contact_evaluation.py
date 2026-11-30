@@ -200,6 +200,43 @@ def test_nominal_evaluation_removes_all_dr_without_relying_on_task_name():
     assert lookups == [('Tracking-WBC-FORCE2-T1-v0', 'env_cfg_entry_point')]
 
 
+@pytest.mark.parametrize('has_momentum', [False, True])
+def test_evaluation_preserves_checkpoint_observation_interface(has_momentum):
+    tree = ast.parse((ROOT/'scripts/rsl_rl/eval_force_contacts.py').read_text())
+    helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name in ('normalized', 'configure_checkpoint_observations')]
+    namespace = {}
+    exec(compile(ast.Module(body=helpers, type_ignores=[]), '<checkpoint_obs>', 'exec'), namespace)
+
+    class Group(SimpleNamespace):
+        def to_dict(self):
+            return vars(self).copy()
+
+    def config():
+        return SimpleNamespace(observations=SimpleNamespace(**{
+            name: Group(reference={'offsets': [0, 1, 3, 5, 10]}, reference_momentum={'history_length': 0})
+            for name in ('policy', 'critic')}))
+
+    cfg = config()
+    saved = {'observations': {name: group.to_dict() for name, group in vars(cfg.observations).items()}}
+    if not has_momentum:
+        for group in saved['observations'].values():
+            group.pop('reference_momentum')
+    configure = namespace['configure_checkpoint_observations']
+    configure(cfg, saved)
+    assert {name: group.to_dict() for name, group in vars(cfg.observations).items()} == saved['observations']
+    configure(cfg, saved)  # Reapplying the archived interface is safe.
+
+    # An unrelated mismatch must fail, including for an older checkpoint,
+    # and neither observation group may be partially modified on failure.
+    cfg = config()
+    cfg.observations.critic.reference = {'offsets': [0, 1]}
+    with pytest.raises(ValueError, match='observations differ: critic'):
+        configure(cfg, saved)
+    assert hasattr(cfg.observations.policy, 'reference_momentum')
+    assert hasattr(cfg.observations.critic, 'reference_momentum')
+
+
 def test_contact_geometry_retains_stationary_toe_during_rotation():
     module = load('analyze_force_contacts')
     # Toe at x=0.1 stays fixed: origin velocity cancels omega cross r.

@@ -71,6 +71,16 @@ def motion_class(motion):
     return ns['WBCForceTrainingMotion']
 
 
+def base_library_methods():
+    tree = ast.parse((SOURCE/'tasks/tracking/mdp/commands.py').read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MotionCommand')
+    names = {'_configure_motion_library_sampling', '_adaptive_library_sampling'}
+    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    namespace = {'torch': torch, 'math': math, 'Sequence': list}
+    exec(compile(ast.Module(body=methods, type_ignores=[]), '<flat_multi_motion>', 'exec'), namespace)
+    return namespace
+
+
 def test_equal_clip_sampling_survives_length_and_failure_imbalance(tmp_path):
     write_clip(tmp_path/'a.npz', 100)
     write_clip(tmp_path/'b.npz', 1000)
@@ -92,6 +102,42 @@ def test_equal_clip_sampling_survives_length_and_failure_imbalance(tmp_path):
     env.episode_length_buf = torch.tensor([10, 10, 0, 0])
     cmd._update_command()
     assert cmd.time_steps.tolist() == [99, 1099, 100, 0]
+
+
+def test_flat_sampler_balances_clips_and_never_crosses_boundaries(tmp_path):
+    write_clip(tmp_path/'short.npz', 100)
+    write_clip(tmp_path/'long.npz', 1000)
+    motion = library.MotionLibrary(tmp_path)
+    methods = base_library_methods()
+    env_count = 20000
+    cmd = NS(
+        motion=motion,
+        device='cpu',
+        cfg=NS(start_from_beginning_probability=.2, adaptive_uniform_ratio=.1, adaptive_kernel_size=1),
+        kernel=torch.ones(1),
+        time_steps=torch.zeros(env_count, dtype=torch.long),
+        _env=NS(termination_manager=NS(terminated=torch.zeros(env_count, dtype=torch.bool))),
+        metrics={key: torch.zeros(env_count) for key in
+                 ('sampling_entropy', 'sampling_top1_prob', 'sampling_top1_bin')},
+    )
+    methods['_configure_motion_library_sampling'](cmd, .02)
+    cmd.bin_failed_count[-1] = 1.e6
+    torch.manual_seed(7)
+    methods['_adaptive_library_sampling'](cmd, torch.arange(env_count))
+    clips = motion.frame_clip_ids[cmd.time_steps]
+    assert abs(float(clips.float().mean()) - .5) < .02
+    for clip in (0, 1):
+        local = cmd.time_steps[clips == clip] - motion.clip_starts[clip]
+        assert abs(float((local == 0).float().mean()) - .2) < .03
+        assert (local < motion.clip_lengths[clip]).all()
+
+
+def test_flat_task_enables_motion_library_command():
+    tree = ast.parse((SOURCE/'tasks/tracking/config/t1/motion.py').read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FlatMotionCommand')
+    assignment = next(n for n in cls.body if isinstance(n, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == 'supports_motion_library' for t in n.targets))
+    assert ast.literal_eval(assignment.value) is True
 
 
 def test_bundled_motions_have_expected_identity_and_order():

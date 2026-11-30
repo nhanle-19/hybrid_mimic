@@ -1,0 +1,434 @@
+{
+  "suite_id": "force_hard16_v1",
+  "created_utc": "2026-11-30T00:01:41.149384+00:00",
+  "task": "Tracking-WBC-FORCE-T1-v0",
+  "purpose": "Fixed set of observed failures and poor-tracking cases for future 16-motion FORCE evaluations.",
+  "selection": {
+    "trained_did_not_complete": 6,
+    "trained_completed_with_severe_drift": 8,
+    "held_out_did_not_complete": 2,
+    "drift_threshold_root_xy_rmse_cm": 10.0,
+    "held_out_choice": "Quick advance and crouch-to-ready represent different failed motion families.",
+    "baseline_checkpoint": "logs/rsl_rl/force/2026-11-27_04-00-54_force_dr_fixed_pd/model_6999.pt",
+    "baseline_checkpoint_sha256": "906a8412533ffbbbbe3cc60fcb0ab272a29aecb4c7e7c4249a0ee3acd23c09dc",
+    "evidence_results": "outputs/momentum_expanded_evaluation_20261129/results.json",
+    "evidence_results_sha256": "2f5908e565c0c287086b66650410eb5498707df2de5925a634e956b7518388c2"
+  },
+  "evaluation": {
+    "seed": 42,
+    "deterministic": true,
+    "domain_randomization": false,
+    "frame_zero_start": true,
+    "reference_wrap": false,
+    "stop_at_first_termination": true,
+    "restore_checkpoint_observations_and_controller": true
+  },
+  "reporting": "Report trained and held-out groups separately. Completion and drift are separate metrics. This is a selected regression suite, not a representative training or generalization success rate.",
+  "maintenance": "Keep these motion identities and hashes fixed across checkpoint comparisons. Change membership only on explicit request and version the suite.",
+  "total_frames": 6080,
+  "motions": [
+    {
+      "file": "08_turn_right.npz",
+      "source": "ACCAD/MartialArtsWalksTurns_c3d/E1_-_Turn_around_right_stageii.npz",
+      "source_sha256": "4323bbbbe52134e1f7306f7d2abc1fe3b77736a930c6bd475381a5c1e7592199",
+      "sha256": "10d01f81a65cb48b64db1c9e3fff534b03b0c92fd5d4c159fbd3ab805b349b79",
+      "frames": 661,
+      "fps": 50.0,
+      "family": "turns",
+      "contact_focus": "Sole and toe pivots; support changes",
+      "preparation": {
+        "method": "Existing T1 reference with standard WBC limit/floor preparation",
+        "source": "eval_data/reference_e1_turn_right/short_reanchor/reference.npz",
+        "source_sha256": "b03922821a748e16bb6bdc4546c9dd5047b2f4d8ed4e5248cf2ab1da66c13a3d",
+        "timing_scale": 1.0,
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 4.2890971593823046e-08,
+          "initial_root_lift_m": 4.0159094660818795e-09
+        },
+        "max_joint_speed_limit_fraction": 0.1749872680401153
+      },
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 8.0,
+      "baseline_root_xy_rmse_cm": 13.033591135830235
+    },
+    {
+      "file": "08_turn_right_mirrored.npz",
+      "source": "08_turn_right.npz",
+      "mirrored_from": "08_turn_right.npz",
+      "source_sha256": "10d01f81a65cb48b64db1c9e3fff534b03b0c92fd5d4c159fbd3ab805b349b79",
+      "sha256": "234dc77aa670ef729f9f6087302f0fffd73f8c551880bde75060a92e40a336bf",
+      "frames": 661,
+      "fps": 50.0,
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 7.44,
+      "baseline_root_xy_rmse_cm": 6.533909775074613
+    },
+    {
+      "file": "10_turn_left.npz",
+      "source": "ACCAD/MartialArtsWalksTurns_c3d/E2_-_Turn_around_left_stageii.npz",
+      "source_sha256": "ebcfba291ae20b070361108a52ed78e662a3be63508cb8d8c2cacc000fc7d580",
+      "sha256": "b77ff6304a2102bb8de60b60e8c4acbb09a2041768f47f1ef3ede7a56b6681f8",
+      "frames": 654,
+      "fps": 50.0,
+      "family": "turns",
+      "contact_focus": "Sole and toe pivots; support changes",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "034a7e3910f0b1afdfa4bcc0c27f4bce7adf8c4a41af0f39c489815deb1788d0",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 0.08362854286271579,
+          "initial_root_lift_m": 0.08349268124447659
+        },
+        "max_joint_speed_limit_fraction": 0.3417577222681067
+      },
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 13.08,
+      "baseline_root_xy_rmse_cm": 5.915997960479167
+    },
+    {
+      "file": "18_stand_to_walk.npz",
+      "source": "ACCAD/Female1Walking_c3d/B1_-_stand_to_walk_stageii.npz",
+      "source_sha256": "4d2ce33de4db211676c4875f8d3038d501890b427a0118db3ac5206221d79c27",
+      "sha256": "efbfc2c5b78e400124aedc9b9cfd3c41b6cc307dd7dfd03a452635082cea28dd",
+      "frames": 311,
+      "fps": 50.0,
+      "family": "start_stop",
+      "contact_focus": "Double support to single support and back; foot rolling",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "7a5b8f46e2fb9daa708feee564e270dbe397e2e6977fecee74dab6fe7a896a14",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 5.8048887698790255e-18,
+          "max_root_lift_m": 0.07389999175585038,
+          "initial_root_lift_m": 0.01613983669364811
+        },
+        "max_joint_speed_limit_fraction": 0.4226746192991491
+      },
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 6.22,
+      "baseline_root_xy_rmse_cm": 92.32285601112505
+    },
+    {
+      "file": "20_side_step_left.npz",
+      "source": "ACCAD/Female1Walking_c3d/B22_-_side_step_left_stageii.npz",
+      "source_sha256": "1cff42ab6dd1346e77ee65218c2555d5f09ace7a7bb5fd8e7d5169075c0fcc7e",
+      "sha256": "25ea143f046f2a8f9bb32d20cfac11d7d59131d3ae3c7a5eab3a6ea3fbd1862c",
+      "frames": 457,
+      "fps": 50.0,
+      "family": "side_step",
+      "contact_focus": "Lateral support transfer and landing",
+      "preparation": {
+        "method": "Existing T1 reference with standard WBC limit/floor preparation",
+        "source": "retargeted_motion/b22_side_step_left_female1_t1_training.npz",
+        "source_sha256": "0edce6b9f8455a23b1ab1a832f677aaa89ea2b8663dd0d532c1a26bbabad4f82",
+        "timing_scale": 1.0,
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 2.2007672901287785e-17,
+          "max_root_lift_m": 0.0658508641577526,
+          "initial_root_lift_m": 0.03875937045945009
+        },
+        "max_joint_speed_limit_fraction": 0.43278460734930324
+      },
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 9.14,
+      "baseline_root_xy_rmse_cm": 83.83682787962476
+    },
+    {
+      "file": "21_side_step_right.npz",
+      "source": "ACCAD/Female1Walking_c3d/B23_-_side_step_right_stageii.npz",
+      "source_sha256": "4145ab4c6f335e55ccb2eb900c3f7e7853fdf8450c4b75618d87028922d59fed",
+      "sha256": "7ed6415d9257213f06ecff02f439244d2e32e832fc815422afed64f23c5bc511",
+      "frames": 416,
+      "fps": 50.0,
+      "family": "side_step",
+      "contact_focus": "Lateral support transfer and landing",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "136a6e6353fb9dc22b90777d623aa6a73d0e309349a9d03fe0a13abed7bd37f6",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 0.1016997876423996,
+          "initial_root_lift_m": 0.004976280294301583
+        },
+        "max_joint_speed_limit_fraction": 0.800547581775611
+      },
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 8.32,
+      "baseline_root_xy_rmse_cm": 135.41974511395685
+    },
+    {
+      "file": "21_side_step_right_mirrored.npz",
+      "source": "21_side_step_right.npz",
+      "mirrored_from": "21_side_step_right.npz",
+      "source_sha256": "7ed6415d9257213f06ecff02f439244d2e32e832fc815422afed64f23c5bc511",
+      "sha256": "fee0568d2734d30637c11c513e44af6bcfc28092bec882ed6553d81dd1f9c2d3",
+      "frames": 416,
+      "fps": 50.0,
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 8.32,
+      "baseline_root_xy_rmse_cm": 148.37494597539296
+    },
+    {
+      "file": "26_walk_to_crouch.npz",
+      "source": "ACCAD/Female1Walking_c3d/B24_-_walk_to_crouch_stageii.npz",
+      "source_sha256": "d37aad8b2f3d8a27e50d884b97f920ee9c7a43ad435f8ba285be542b1686aa29",
+      "sha256": "f3f6517bb29809b8cec9e33453beb777ea26eba0bd6a8488f71b37a42ebe7f9f",
+      "frames": 354,
+      "fps": 50.0,
+      "family": "crouch_transition",
+      "contact_focus": "Load transfer while changing COM height",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "1b6e6ee1f121c7d59a77f0966670271f9cbddb736978df705b22b78b50d9c3f5",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 4.768371586472142e-08,
+          "max_root_lift_m": 0.0678651021114081,
+          "initial_root_lift_m": 0.007085476698502735
+        },
+        "max_joint_speed_limit_fraction": 0.47685369290837365
+      },
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 7.08,
+      "baseline_root_xy_rmse_cm": 94.56011175762778
+    },
+    {
+      "file": "27_crouch_to_walk.npz",
+      "source": "ACCAD/Female1Walking_c3d/B25_-_crouch_to_walk1_stageii.npz",
+      "source_sha256": "da46b25cbb6cf5e44aa1ff9e05685191a64ffe9eb44fc25019d85a4d0edda241",
+      "sha256": "b3a34d2464efa2ed5c441f0e3000d026d615398ee7ede5814d7b1c6bab45633f",
+      "frames": 296,
+      "fps": 50.0,
+      "family": "crouch_transition",
+      "contact_focus": "Load transfer while changing COM height",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "60196d4bd87b826b95fdd2302db49a598e13e17597d5a9d8206269aeedf07e21",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 4.768371586472142e-08,
+          "max_root_lift_m": 0.07384192464352304,
+          "initial_root_lift_m": 0.048329684946093215
+        },
+        "max_joint_speed_limit_fraction": 0.5392040207964243
+      },
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 5.92,
+      "baseline_root_xy_rmse_cm": 71.09893911105283
+    },
+    {
+      "file": "31_push_kick_right.npz",
+      "source": "ACCAD/Male2MartialArtsKicks_c3d/G18-__push_kick_right_stageii.npz",
+      "source_sha256": "53543b1b1676ebb74713644eda91d5a9801825ef4312cd25615d4129e012f521",
+      "sha256": "cee09547d14eae0f35c0fb87162ef34dae1e44757473fb476915510867611c05",
+      "frames": 142,
+      "fps": 50.0,
+      "family": "push_kick",
+      "contact_focus": "Single-foot support with release and landing",
+      "preparation": {
+        "method": "Existing T1 reference with standard WBC limit/floor preparation",
+        "source": "retargeted_motion/g18_push_kick_right_t1_training.npz",
+        "source_sha256": "7861c80b432e950a2a9736bb8aa852482cf8308280ee1de71482320c24828e85",
+        "timing_scale": 1.0,
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 5.960464477539063e-08,
+          "max_root_lift_m": 0.09109487292421178,
+          "initial_root_lift_m": 0.09109487292421178
+        },
+        "max_joint_speed_limit_fraction": 0.8769157748249375
+      },
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 2.32,
+      "baseline_root_xy_rmse_cm": 16.027031292224173
+    },
+    {
+      "file": "31_push_kick_right_mirrored.npz",
+      "source": "31_push_kick_right.npz",
+      "mirrored_from": "31_push_kick_right.npz",
+      "source_sha256": "cee09547d14eae0f35c0fb87162ef34dae1e44757473fb476915510867611c05",
+      "sha256": "abb681ea8c81598443912270178534afa3b430f9fef76a58e3d220cfeaefcbd8",
+      "frames": 142,
+      "fps": 50.0,
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 1.8,
+      "baseline_root_xy_rmse_cm": 14.982810257931856
+    },
+    {
+      "file": "34_dance_mm.npz",
+      "source": "HDM05/mm/HDM_mm_03-01_01_120_stageii.npz",
+      "source_sha256": "4cffecaee55bff3bf4132fa8869f90fd546b598713025c9d4dcf3639fc53b6ce",
+      "sha256": "3d7e6b8f72513c847b28ee3795ed52c76ee2d0774fd0880abf5859dc27498504",
+      "frames": 399,
+      "fps": 50.0,
+      "family": "dance_take",
+      "contact_focus": "Explore pivots and possible sliding; no verified slide yet",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "c81d7c5ba8d6180a512c75bb2df0cb7cd708f3828c78229ce1afd7bbc6e54c38",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 0.06918548544609551,
+          "initial_root_lift_m": 0.03279653836799432
+        },
+        "max_joint_speed_limit_fraction": 0.4925276884174247
+      },
+      "source_crop_seconds": [
+        50,
+        58
+      ],
+      "split": "trained",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 3.34,
+      "baseline_root_xy_rmse_cm": 24.776341744441922
+    },
+    {
+      "file": "34_dance_mm_mirrored.npz",
+      "source": "34_dance_mm.npz",
+      "mirrored_from": "34_dance_mm.npz",
+      "source_sha256": "3d7e6b8f72513c847b28ee3795ed52c76ee2d0774fd0880abf5859dc27498504",
+      "sha256": "87310938e3d8b0863299db7468307edae7f4557a19b76ffce4e93ee91b43dd55",
+      "frames": 399,
+      "fps": 50.0,
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 7.98,
+      "baseline_root_xy_rmse_cm": 32.943713484805464
+    },
+    {
+      "file": "35_dance_tr.npz",
+      "source": "HDM05/tr/HDM_tr_03-01_01_120_stageii.npz",
+      "source_sha256": "42b3610d51b6f926ff4dccde84ed6e3aa6cd2daa701b3d439ea395120abbbc3a",
+      "sha256": "e75bf42246d7bc48393293317896548cc5007deea31c9e4d7e02969c5efa288f",
+      "frames": 399,
+      "fps": 50.0,
+      "family": "dance_take",
+      "contact_focus": "Explore pivots and possible sliding; no verified slide yet",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "8188b61cade92ba5c24253fa7ff8821838d5ce27c7f6492a3690bda2492ca721",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 0.08208810060368107,
+          "initial_root_lift_m": 0.049617113482591076
+        },
+        "max_joint_speed_limit_fraction": 0.5247582909391112
+      },
+      "source_crop_seconds": [
+        58,
+        66
+      ],
+      "split": "trained",
+      "selection_reason": "completed_with_severe_drift",
+      "baseline_completed": true,
+      "baseline_attempted_s": 7.98,
+      "baseline_root_xy_rmse_cm": 28.852299846624007
+    },
+    {
+      "file": "09_quick_advance.npz",
+      "source": "ACCAD/MartialArtsWalksTurns_c3d/E4_-_quick_advance_stageii.npz",
+      "source_sha256": "bb97cb4e58a3d27767cd9e0318f28a78726776a2164cb16f8d1121c05f87b1b4",
+      "sha256": "724d3a3f78ab38b6832fd34ec08540188ea10a86176094b7dcb1b69a85ce9049",
+      "frames": 186,
+      "fps": 50.0,
+      "family": "fast_advance",
+      "contact_focus": "Faster forward support transfers",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "95fb5a6c5a37bfcd57a68c91fff4f7318499e9d833f84be1a40810966dc0ec8a",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 0.0,
+          "max_root_lift_m": 0.08071146909372487,
+          "initial_root_lift_m": 0.07887483874203571
+        },
+        "max_joint_speed_limit_fraction": 0.5703937928827418
+      },
+      "split": "held_out",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 2.24,
+      "baseline_root_xy_rmse_cm": 24.112146678888152
+    },
+    {
+      "file": "12_crouch_to_ready.npz",
+      "source": "ACCAD/Male2MartialArtsStances_c3d/D13_-crouch_to_ready_stageii.npz",
+      "source_sha256": "a03e23f60829ca044d400a42ccfc85439ee81d004a2ac19f19036f0249570716",
+      "sha256": "5e2f2806b23c91b120febd2c674bca7ee5d6efc2909a7c329d1ff53501d3531a",
+      "frames": 187,
+      "fps": 50.0,
+      "family": "crouch_transition",
+      "contact_focus": "Rising from crouch into ready stance",
+      "preparation": {
+        "method": "GMR at 30 Hz; 30 ms Gaussian smoothing; interpolate to 50 Hz; standard WBC limit/floor preparation",
+        "timing_scale": 1.0,
+        "raw_retarget_sha256": "34ae5bf8c8e5641791cdfbff13290e8b3c4eda6f6cb34b5847e82a1dcd238914",
+        "preparation": {
+          "version": 1,
+          "joint_values_clamped": 0,
+          "max_joint_correction_rad": 4.768371586472142e-08,
+          "max_root_lift_m": 0.1207342393724735,
+          "initial_root_lift_m": 0.1207342393724735
+        },
+        "max_joint_speed_limit_fraction": 0.27989197578977154
+      },
+      "split": "held_out",
+      "selection_reason": "did_not_complete",
+      "baseline_completed": false,
+      "baseline_attempted_s": 0.54,
+      "baseline_root_xy_rmse_cm": 14.041777970268429
+    }
+  ]
+}

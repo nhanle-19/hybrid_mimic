@@ -25,10 +25,14 @@ parser.add_argument("--task", type=str, default="Tracking-WBC-FORCE-T1-v0",
                     help="Task name (default: FORCE with domain randomization).")
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
+parser.add_argument(
+    "--start_from_beginning_probability", type=float, default=None,
+    help="Probability that a sampled motion clip starts at frame zero.",
+)
 motion_source = parser.add_mutually_exclusive_group(required=True)
 motion_source.add_argument("--registry_name", type=str, help="The name of the wand registry.")
 motion_source.add_argument("--motion_file", "--motion_dir", dest="motion_file", type=str,
-                           help="Training NPZ, or a folder of NPZ clips for WBC-FORCE training.")
+                           help="Training NPZ, or a folder of compatible NPZ clips.")
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -109,8 +113,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         artifact = wandb.Api().artifact(registry_name)
         motion_path = pathlib.Path(artifact.download()) / "motion.npz"
     env_cfg.commands.motion.motion_file = str(motion_path)
+    if args_cli.start_from_beginning_probability is not None:
+        env_cfg.commands.motion.start_from_beginning_probability = args_cli.start_from_beginning_probability
     if motion_path.is_dir() and not getattr(env_cfg.commands.motion.class_type, 'supports_motion_library', False):
-        raise ValueError('--motion_dir is supported by Tracking-WBC-FORCE-T1-v0')
+        raise ValueError(f'--motion_dir is not supported by {args_cli.task}')
 
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)

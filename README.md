@@ -610,6 +610,27 @@ in the report metadata. `Tracking-WBC-FORCE-T1-Eval-v0` and
 `Tracking-WBC-FORCE2-DR-T1-Eval-v0` also use nominal evaluation physics. These are baseline evaluations, not
 randomized robustness sweeps.
 
+The default selection for requests to run the **16-motion evaluation** is now
+`retargeted_motion/evaluation_hard16` (`force_hard16_v1`). It contains six trained
+clips that failed to complete, eight trained clips that completed with severe
+horizontal drift, and two held-out failures (quick advance and crouch-to-ready).
+The selection is based on the November 27 fixed-PD momentum checkpoint; its
+metrics are preserved in `baseline_results.json` alongside the motion manifest.
+Keep the selection fixed when comparing later checkpoints and report trained
+and held-out results separately, with completion and tracking error distinguished.
+This is a failure-focused regression suite, not a representative success rate.
+With `hybridmimic` active and the writable cache paths configured above:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python scripts/eval_force_motion_suite.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motions retargeted_motion/evaluation_hard16 \
+  --output outputs/force_hard16_new_model --device cuda:0
+```
+
+This selects the latest active FORCE checkpoint. Use `--checkpoint` to select
+another checkpoint explicitly, and choose a fresh output directory for each run.
+
 The sway reference does not enforce a positive action floor or prescribe cap
 variation; it supplies no manual action labels. ONNX exports include clip
 boundaries in `motion_clips_json`; their `time_step` input uses the global

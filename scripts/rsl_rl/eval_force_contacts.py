@@ -84,6 +84,24 @@ def configure_nominal_evaluation(cfg):
     cfg.observations.policy.enable_corruption = False
 
 
+def configure_checkpoint_observations(cfg, saved):
+    """Restore pre-momentum checkpoints while rejecting all other input drift."""
+    removals = []
+    for name in ('policy', 'critic'):
+        group = getattr(cfg.observations, name)
+        expected = normalized(saved['observations'][name])
+        actual = normalized(group.to_dict())
+        # Momentum was appended as an optional input block. Older networks
+        # must receive their original inputs, without padding or truncation.
+        if 'reference_momentum' not in expected and 'reference_momentum' in actual:
+            actual.pop('reference_momentum')
+            removals.append(group)
+        if expected != actual:
+            raise ValueError(f'Training/evaluation observations differ: {name}')
+    for group in removals:
+        delattr(group, 'reference_momentum')
+
+
 def main():
     task = args.task
     cfg = load_cfg_from_registry(task, 'env_cfg_entry_point')
@@ -101,9 +119,7 @@ def main():
             args.manual_labels, args.motion_file, frame_count, fps, action_dim=8)
     # Refuse silent controller/network drift from the downloaded training run.
     saved = yaml.load((checkpoint.parent/'params/env.yaml').read_text(), Loader=yaml.BaseLoader)
-    for group in ('policy', 'critic'):
-        if normalized(saved['observations'][group]) != normalized(getattr(cfg.observations, group).to_dict()):
-            raise ValueError(f'Training/evaluation observations differ: {group}')
+    configure_checkpoint_observations(cfg, saved)
     # Archived eight-output FORCE2 runs predate gain control. Restore their
     # interface explicitly; modern runs may also configure a different range.
     saved_controller = normalized(saved['actions']['wbc_force']['controller'])
