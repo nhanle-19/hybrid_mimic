@@ -63,5 +63,5 @@ def main(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, default=ROOT/'retargeted_motion/training_static_end')
-    parser.add_argument('--output', type=Path, default=ROOT/'outputs/static_end_build_20261125/endpoint_validation.json')
+    parser.add_argument('--output', type=Path, default=ROOT/'outputs/motion_preparation/2026-11-25_static_endings/endpoint_validation.json')
     main(parser.parse_args())

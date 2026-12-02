@@ -11372,7 +11372,7 @@
     "sample_rate_note": "2396 policy samples for 599 reference frames; interval endpoints index policy samples.",
     "ramp_samples": 2,
     "ramp_seconds": 0.016687534780189205,
-    "basis_actual_diagnostics": "outputs/manual_contact_fix_20261023/crawl_control_rate3/diagnostics.npz",
+    "basis_actual_diagnostics": "outputs/motion_preparation/crawl/2026-10-23_manual_contact_fix/crawl_control_rate3/diagnostics.npz",
     "validation": "Full CPU rollout; all positive outputs coincide with available actual geometry. Both knees remain available throughout.",
     "mapping": "raw -3 -> exact zero decoded weight; raw 0 -> 0.5; raw +3 -> 1.",
     "limits": "Force ceilings do not clamp measured collision impulses. Reference, gains and friction remain unchanged."

@@ -176,7 +176,7 @@ def validate_and_label(candidate, baseline=RAW, allow_path_smoothing=False):
     assert min(com_margin) > 0, "CoM projection outside the support polygon"
     # Independent SciPy FK from the composed USD joints verifies every body and
     # all collision-shape gaps at the repaired poses, not only a sampled frame.
-    source_geometry = json.loads((ROOT / "outputs/crawl_feasibility_20261022/contact_work/contact_sites.json").read_text())
+    source_geometry = json.loads((ROOT / "outputs/motion_preparation/crawl/2026-10-22_feasibility/contact_work/contact_sites.json").read_text())
     independent = usd_geometry_and_fk(z, source_geometry)
     fk_error = 0.
     for name, pos in independent["positions"].items():
@@ -288,8 +288,8 @@ def render(z, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=ROOT / "outputs/crawl_repair/corrected.npz")
-    parser.add_argument("--output", type=Path, default=ROOT / "outputs/crawl_repair/release")
+    parser.add_argument("--input", type=Path, default=ROOT / "outputs/motion_preparation/crawl/reference_repair/corrected.npz")
+    parser.add_argument("--output", type=Path, default=ROOT / "outputs/motion_preparation/crawl/reference_repair/release")
     parser.add_argument("--video", action="store_true")
     parser.add_argument('--baseline', type=Path, default=RAW)
     parser.add_argument('--allow-path-smoothing', action='store_true')

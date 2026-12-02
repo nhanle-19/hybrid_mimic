@@ -138,6 +138,6 @@ def main(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motions', type=Path, default=ROOT/'retargeted_motion/training_static_end')
-    parser.add_argument('--output', type=Path, default=ROOT/'outputs/static_end_build_20261125/review')
+    parser.add_argument('--output', type=Path, default=ROOT/'outputs/motion_preparation/2026-11-25_static_endings/review')
     parser.add_argument('--only', nargs='*', help='Refresh selected renders and rebuild the report/montage using existing other videos')
     main(parser.parse_args())

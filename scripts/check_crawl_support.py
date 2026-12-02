@@ -20,7 +20,7 @@ from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "eval_data/reference_crawl_forward"
-WORK = ROOT / "outputs/crawl_feasibility_20261022"
+WORK = ROOT / "outputs/motion_preparation/crawl/2026-10-22_feasibility"
 MOTION = ROOT / "retargeted_motion/a11_crawl_forward_female1_t1.npz"
 MODEL = ROOT / "GMR/assets/booster_t1/T1_serial.xml"
 

@@ -44,6 +44,19 @@
 - Authenticate W&B with `wandb login` or an existing `WANDB_API_KEY`.
   Never put actual credentials in repository files.
 
+## Retargeting preferences
+
+- Reasonable foot sliding is allowed. Do not impose planted-foot XY locks or
+  zero foot velocity by default.
+- Treat near-floor sliding fractions as review diagnostics, not automatic
+  rejection criteria. Assess collision clearance, abrupt correction-induced
+  movement, motion fidelity, and tracking quality when judging a repair.
+- Feasibility repair must export every selected motion. Keep the explicit
+  extra-contact source exclusions separate; do not reject clips for body tilt,
+  residual overlap, correction size, acceleration or solver difficulty. Report
+  those issues as diagnostics and retain the original when a correction fails.
+  Array corruption or missing input is an operational error, not a quality gate.
+
 ## Server cache permissions
 
 The server has previously failed during Warp initialization with

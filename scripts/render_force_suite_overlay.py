@@ -2,9 +2,10 @@
 
 Uses recorded PhysX poses in their original world frame; never reruns dynamics.
 Example: MUJOCO_GL=egl python scripts/render_force_suite_overlay.py \
-    outputs/force_full_contact_eval_20261113 --output outputs/force_full_contact_eval_20261113/overlay
+    outputs/evaluations/force/2026-11-13_force_contact15 --output outputs/evaluations/force/2026-11-13_force_contact15/overlay
 """
 import argparse
+from functools import lru_cache
 import hashlib
 import html
 import json
@@ -23,9 +24,35 @@ WIDTH, HEIGHT = 1280, 720
 BACKGROUND, TEXT, ORANGE = (249, 250, 252), (35, 48, 62), (224, 93, 14)
 
 
+@lru_cache(maxsize=1)
+def output_moves():
+    """Keep recorded rollout metadata intact when its output directory moves."""
+    moves = []
+    for manifest in sorted((ROOT/'outputs/archive/organization').glob('*/move_manifest.json')):
+        entries = json.loads(manifest.read_text())['moves']
+        moves.extend(sorted(((ROOT/item['old'], ROOT/item['new']) for item in entries),
+                            key=lambda pair: len(pair[0].parts), reverse=True))
+    return moves
+
+
+def resolve_recorded_path(path):
+    path = Path(path)
+    if path.exists():
+        return path
+    if not path.is_absolute():
+        path = ROOT/path
+    for old, new in output_moves():
+        if path == old or old in path.parents:
+            path = new/path.relative_to(old)
+    return path
+
+
 def sha256(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+    digest = hashlib.sha256()
+    with resolve_recorded_path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def font(size, bold=False):

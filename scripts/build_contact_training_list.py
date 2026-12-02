@@ -217,7 +217,7 @@ def install(work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', choices=['retarget', 'assemble', 'install'])
-    parser.add_argument('--work-dir', type=Path, default=ROOT/'outputs/contact_training_build_20261115')
+    parser.add_argument('--work-dir', type=Path, default=ROOT/'outputs/motion_preparation/contact/2026-11-15_training_build')
     args = parser.parse_args()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     config = json.loads((ROOT/'configs/contact_training_sources.json').read_text())

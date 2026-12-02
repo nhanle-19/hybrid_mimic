@@ -40,11 +40,22 @@ cost or authority-dependent force/moment bounds. Physical contact constraints
 and fixed normal-force caps remain, with separate training and evaluation tasks.
 The original PD and centroidal-hybrid tasks remain available.
 
-Local evaluation artifacts are listed in [the output index](outputs/index.html).
-It links the latest retained evaluations, videos, retargeting results and
-diagnostics. The [cleanup manifest](outputs/cleanup_manifest_20261117.json)
-records removed experiments and retained artifact hashes. These local outputs
-are ignored by Git and are not included in a fresh clone.
+Local artifacts are listed in [the output index](outputs/index.html).
+Outputs are grouped into `evaluations/` (flat, FORCE, generalization),
+`comparisons/`, `diagnostics/`, `motion_preparation/`, `videos/`, `runtime/`,
+and `archive/`. Use `YYYY-MM-DD_description` for new run folders; avoid
+ambiguous names such as `latest`. The [flat evaluation index](outputs/evaluations/flat/index.html)
+links the separate sidestep and dance rollouts, videos and tracking checks.
+Folders labeled `legacy16` use the old mixed suite, not the fixed hard16 suite.
+The [November 30 move manifest](outputs/archive/organization/2026-11-30/move_manifest.json)
+maps original paths to current locations and records preserved file hashes.
+Original machine records and logs retain their historical paths; navigation
+and scripts use the new locations. The [November 30 cleanup manifest](outputs/archive/cleanup/2026-11-30/cleanup_manifest.json)
+records the subsequent removal of Python caches, empty logs, and explicitly
+invalid simulator attempts. Valid rollouts and baselines were retained.
+The [November 17 cleanup manifest](outputs/archive/2026-11-17_cleanup_manifest.json)
+records the earlier removals. Local outputs are ignored by Git and are not
+included in a fresh clone.
 The [training log index](logs/index.html) lists retained checkpoint interfaces,
 motion sources and DR settings. The [log retention manifest](logs/retention_manifest_20261121.json)
 records the November 21 checkpoint pruning and archived validation provenance.
@@ -408,11 +419,11 @@ exceptions are logged, and the batch moves on to the next motion.
 # From hybrid_mimic/; the prepared Python 3.12 environment is .venvs/spider.
 # All active clips, one clip at a time with 2,048 parallel GPU samples per plan.
 .venvs/spider/bin/python -u scripts/retarget_force2_spider.py \
-  --device cuda:0 --output outputs/force2_spider_full70
+  --device cuda:0 --output outputs/motion_preparation/spider_default_partial
 
 # Continue an interrupted batch.
 .venvs/spider/bin/python -u scripts/retarget_force2_spider.py \
-  --device cuda:0 --output outputs/force2_spider_full70 --resume
+  --device cuda:0 --output outputs/motion_preparation/spider_default_partial --resume
 ```
 
 Outputs: `motions/<name>.npz` contains full-duration clips in our training
@@ -443,7 +454,7 @@ bash scripts/setup_force2_spider.sh
 # Run in a shell with an allocated GPU. On Slurm, use a GPU job allocation.
 nvidia-smi
 .venvs/spider/bin/python -u scripts/retarget_force2_spider.py \
-  --device cuda:0 --output outputs/force2_spider_full70 --resume
+  --device cuda:0 --output outputs/motion_preparation/spider_default_partial --resume
 ```
 
 The setup script installs the tested Torch 2.9.0 CUDA 12.8 build and the pinned
@@ -458,7 +469,7 @@ The bundled `spider/UPSTREAM_COMMIT` preserves provenance without Git history.
 To retrieve results to a separate local output directory:
 
 ```bash
-rsync -avP USER@SERVER:~/force2_spider/outputs/force2_spider_full70/ \
+rsync -avP USER@SERVER:~/force2_spider/outputs/motion_preparation/spider_default_partial/ \
   outputs/force2_spider_h100/
 ```
 
@@ -735,12 +746,12 @@ The reference-plus-history input and shared defaults were checked on an RTX
 transitions, updated both networks, and saved finite checkpoints with zero QP
 failures and no nonfinite logged metrics. The run is
 `logs/rsl_rl/t1_wbc_force/2026-10-25_21-37-33_force_state_history_check/`;
-its audit is `outputs/force_state_history_20261025/validation.json`.
+its audit is `outputs/diagnostics/force/2026-10-25_state_history/validation.json`.
 A separate live check verified history ordering, policy-rate sampling,
 automatic and selective resets, and reads that do not advance history.
 The earlier shared-gain audit verified that training and crawl configurations
 match in all 19 gain, weight and damping fields:
-`outputs/shared_force_gains_20261025/unified_defaults_validation.json`.
+`outputs/diagnostics/force/2026-10-25_shared_gains/unified_defaults_validation.json`.
 This verifies training execution; learned full-motion tracking still requires
 training and deterministic evaluation.
 
@@ -837,7 +848,7 @@ artifacts were preserved.
 The unified crawl completed all 2,396 QP updates with measured ground support
 at every recorded update and zero resets or QP failures. Maximum torso-height
 error was 1.88 cm. Its validation is
-`outputs/shared_force_gains_20261025/crawl_unified/validation.json`.
+`outputs/diagnostics/force/2026-10-25_shared_gains/crawl_unified/validation.json`.
 
 On walking, the former 200/28.28/3 profile stopped at frame 211. Over that same
 211-frame prefix, left/right foot RMS error improved from 52.0/50.2 mm to
@@ -861,11 +872,11 @@ for contact-policy training, but the full turn is not yet validated as balanced.
 These manual replays do not establish what a learned policy can achieve.
 
 Full comparisons, frozen inputs and traces are in
-`outputs/shared_force_gains_20261025/summary.json`. Instrumented simulator cleanup
+`outputs/diagnostics/force/2026-10-25_shared_gains/summary.json`. Instrumented simulator cleanup
 stalled in initial runs after results were saved; later isolated benchmarks
 exited after closing all result files. The standard PPO check exited normally.
 The follow-up balance audit is
-`outputs/shared_force_gains_20261025/balance_audit.json`.
+`outputs/diagnostics/force/2026-10-25_shared_gains/balance_audit.json`.
 The values above are now the FORCE defaults; historical replay files retain
 their original profiles. FORCE training, scheduled manual
 replay and toy-standing replay now omit the limb-height cutoff while retaining
@@ -982,7 +993,7 @@ tracking does not fully pass. `force/validation.json`, `force/verification.json`
 and `force/short_reanchor_audit.json` report these separately. The current input,
 video, diagnostics and replay command are together in `force/`; no partial-video
 or alternate-method folder remains. The selected trial, final independent replay,
-inputs and rendered video remain under `outputs/turn_reanchor_cpu_tuning_20261023/`;
+inputs and rendered video remain under `outputs/motion_preparation/2026-10-23_turn_reanchor/`;
 superseded trials and backups were removed during output cleanup.
 
 The ACCAD Female1 A11 **forward crawl** case is
@@ -1032,7 +1043,7 @@ and `force/verification.json` record the current scope and comparison.
 `video.mp4`, `preview.gif`, and the exact replay command. `case.json` and
 `reproduction.json` describe the case and its provenance. Selected solver audits,
 comparison summaries and the soft-landing replay remain outside `eval_data`, in
-`outputs/crawl_smooth_tuning_20261023/` and `outputs/crawl_soft_landing_20261023/`.
+`outputs/motion_preparation/crawl/2026-10-23_smoothing/` and `outputs/motion_preparation/crawl/2026-10-23_soft_landing/`.
 Superseded tuning trials and case backups were removed; the
 [output index](outputs/index.html) lists retained evidence.
 See the [diagnosis and limitations](docs/crawl_force_diagnosis.md)

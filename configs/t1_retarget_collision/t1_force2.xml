@@ -1,0 +1,146 @@
+<mujoco model="T1_FORCE2_DSMS">
+  <compiler angle="radian" autolimits="true" fusestatic="false" />
+  <option timestep=".01" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" iterations="100" tolerance="1e-10">
+    <flag warmstart="disable" />
+  </option>
+  <default>
+    <joint damping="0" armature="0" frictionloss="0" />
+    <geom friction=".6 0 0" condim="3" solref=".02 1" solimp="0 .95 .001 .5 2" margin="0" density="0" />
+  </default>
+  <worldbody>
+    <geom name="floor" type="plane" size="0 0 .1" rgba=".85 .88 .9 1" />
+    <body name="Trunk">
+      <inertial mass="11.699999809265137" pos="0.055136539041996002 -1.4205801335265278e-06 0.105062335729599" quat="0.99995954114663654 1.4056175310808898e-05 -0.0089953142429459801 -1.3924900662877084e-05" diaginertia="0.091540351510047913 0.076778717339038849 0.055605478584766388" />
+      <freejoint name="root_joint" />
+      <body name="H1" pos="0.0625 0 0.24300000071525574" quat="1 0 0 0">
+        <inertial mass="0.44391000270843506" pos="-0.0005080000264570117 -0.0014029999729245901 0.05743199959397316" quat="0.99638446502911004 -0.010572197759429578 -0.0081196885180708431 -0.083906478543431098" diaginertia="0.00022350990911945701 0.00024154936545528471 0.0001499407080700621" />
+        <joint name="AAHead_yaw" type="hinge" pos="0 0 0" axis="0 0 1" range="-1.5699999332427979 1.5699999332427979" />
+        <body name="H2" pos="0 0 0.06185000017285347" quat="1 0 0 0">
+          <inertial mass="0.6310189962387085" pos="0.0078019998036324978 0.0012619999470189214 0.098631002008914948" quat="0.98845308120047448 0.10617196568169143 -0.074568549584238766 -0.078278677693716506" diaginertia="0.0020355272572487593 0.0019246659940108657 0.0017238069558516145" />
+          <joint name="Head_pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-0.35000002384185791 1.2199999094009399" />
+          <geom name="H2_collision" pos="0.0099999997764825821 0 0.10999999940395355" quat="1 0 0 0" rgba=".28 .34 .40 1" type="sphere" size="0.079999998211860657" />
+        </body>
+      </body>
+      <body name="AL1" pos="0.057500001043081284 0.1062999963760376 0.21899999678134918" quat="0.99999990295123309 0 0.00044056500586038858 0">
+        <inertial mass="0.52999997138977051" pos="-0.00067699997453019023 0.044973999261856079 0" quat="0.99996390302565186 0 0 -0.0084966255480969609" diaginertia="0.0012932888930663466 0.00029271107632666826 0.0013670000480487943" />
+        <joint name="Left_Shoulder_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-3.3099997043609619 1.2200000286102295" />
+        <body name="AL2" pos="0 0.046999998390674591 0" quat="1 0 0 0">
+          <inertial mass="0.15999999642372131" pos="0.0038620000705122948 0.03797600045800209 0" quat="0.99971826868254055 0 0 0.023735695953218922" diaginertia="0.00034538010368123651 0.00017661991296336055 0.00040099999750964344" />
+          <joint name="Left_Shoulder_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-1.7400000095367432 1.5699999332427979" />
+          <body name="AL3" pos="0.00025000001187436283 0.060499999672174454 0" quat="1 0 0 0">
+            <inertial mass="1.0199999809265137" pos="0 0.085353001952171326 -9.899999713525176e-05" quat="0.99999951443498136 0.00098545918312370365 0 0" diaginertia="0.012869000434875488 0.00062095263274386525 0.012798046693205833" />
+            <joint name="Left_Elbow_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-2.2699999809265137 2.2699999809265137" />
+            <body name="left_hand_link" pos="0 0.14710000157356262 0" quat="1 0 0 0">
+              <inertial mass="0.32721439003944397" pos="-0.00010800000018207356 0.10957299917936325 0.00059100001817569137" quat="0.99999939907342839 -0.0010737456561751449 0.00011499220216408492 -0.00018894401635968506" diaginertia="0.008159000426530838 0.00021496234694495797 0.0081310374662280083" />
+              <joint name="Left_Elbow_Yaw" type="hinge" pos="0 0 0" axis="0 0 1" range="-2.4399998188018799 0" />
+              <geom name="left_hand_link_collision" pos="0 0.12999999523162842 0" quat="0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25" rgba=".28 .34 .40 1" type="cylinder" size="0.029999999329447746 0.087499998509883894" />
+            </body>
+            <geom name="AL3_collision" pos="0 0.05000000074505806 0" quat="0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25" rgba=".28 .34 .40 1" type="cylinder" size="0.029999999329447746 0.075000002980232253" />
+          </body>
+        </body>
+      </body>
+      <body name="AR1" pos="0.057500001043081284 -0.1062999963760376 0.21899999678134918" quat="0.99999990295123309 0 0.00044056500586038858 0">
+        <inertial mass="0.52999997138977051" pos="-0.00067699997453019023 -0.044973999261856079 0" quat="0.99996390302565186 0 0 -0.0084966255480969609" diaginertia="0.0012932888930663466 0.00029271107632666826 0.0013670000480487943" />
+        <joint name="Right_Shoulder_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-3.3099997043609619 1.2200000286102295" />
+        <body name="AR2" pos="0 -0.046999998390674591 0" quat="1 0 0 0">
+          <inertial mass="0.15999999642372131" pos="0.0038620000705122948 -0.03797600045800209 0" quat="0.99971826868254055 0 0 -0.023735695953218922" diaginertia="0.00034538010368123651 0.00017661991296336055 0.00040099999750964344" />
+          <joint name="Right_Shoulder_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-1.5699999332427979 1.7400000095367432" />
+          <body name="AR3" pos="0.00025000001187436283 -0.060499999672174454 0" quat="1 0 0 0">
+            <inertial mass="1.0199999809265137" pos="0 -0.085353001952171326 -9.899999713525176e-05" quat="0.99999951443498136 -0.00098545918312370365 0 0" diaginertia="0.012869000434875488 0.00062095263274386525 0.012798046693205833" />
+            <joint name="Right_Elbow_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-2.2699999809265137 2.2699999809265137" />
+            <body name="right_hand_link" pos="0 -0.14710000157356262 0" quat="1 0 0 0">
+              <inertial mass="0.32721439003944397" pos="-0.00010800000018207356 -0.10957299917936325 0.00059100001817569137" quat="0.99999939907342839 0.0010737456561751449 0.00011499220216408492 0.00018894401635968506" diaginertia="0.008159000426530838 0.00021496234694495797 0.0081310374662280083" />
+              <joint name="Right_Elbow_Yaw" type="hinge" pos="0 0 0" axis="0 0 1" range="0 2.4399998188018799" />
+              <geom name="right_hand_link_collision" pos="0 -0.12999999523162842 0" quat="0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25" rgba=".28 .34 .40 1" type="cylinder" size="0.029999999329447746 0.087499998509883894" />
+            </body>
+            <geom name="AR3_collision" pos="0 -0.05000000074505806 0" quat="0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25" rgba=".28 .34 .40 1" type="cylinder" size="0.029999999329447746 0.075000002980232253" />
+          </body>
+        </body>
+      </body>
+      <body name="Waist" pos="0.0625 0 -0.11550000309944153" quat="1 0 0 0">
+        <inertial mass="2.5810000896453857" pos="0.0022839999292045832 3.0000001061125658e-06 0.0073009999468922615" quat="0.98364898830477088 0.00036038594868250578 -0.18007570407564197 0.002697912272614528" diaginertia="0.0053674196824431419 0.0052989991381764412 0.0047425804659724236" />
+        <joint name="Waist" type="hinge" pos="0 0 0" axis="0 0 1" range="-1.5699999332427979 1.5699999332427979" />
+        <body name="Hip_Pitch_Left" pos="0 0.10599999874830246 0" quat="1 0 0 0">
+          <inertial mass="1.0210000276565552" pos="0.00053399999160319567 -0.0072960001416504383 -0.018083000555634499" quat="0.97514062360648124 0.22109983827961105 0.014580674396037691 0.001740585892657889" diaginertia="0.0018054742831736803 0.0014592597726732492 0.0012532660039141774" />
+          <joint name="Left_Hip_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-1.7999999523162842 1.5699999332427979" />
+          <body name="Hip_Roll_Left" pos="0 0 -0.019999999552965164" quat="1 0 0 0">
+            <inertial mass="0.38499999046325684" pos="0.0011010000016540289 2.4000000848900527e-05 -0.053750000894069672" quat="0.99996404687651497 0 -0.0084796789056457017 0" diaginertia="0.001517288270406425 0.0017430000007152557 0.00051471160259097815" />
+            <joint name="Left_Hip_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-0.20000004768371582 1.5699999332427979" />
+            <body name="Hip_Yaw_Left" pos="0 0 -0.081854000687599182" quat="1 0 0 0">
+              <inertial mass="2.1659998893737793" pos="-0.0072329998947679996 0.00020599999697878957 -0.089184001088142395" quat="0.99883480600827146 -0.00168450051561233 -0.046331756615189144 0.013400040797791351" diaginertia="0.025302432477474213 0.025733416900038719 0.0025921505875885487" />
+              <joint name="Left_Hip_Yaw" type="hinge" pos="0 0 0" axis="0 0 1" range="-0.99999994039535522 0.99999994039535522" />
+              <body name="Shank_Left" pos="-0.014000000432133675 0 -0.13400000333786011" quat="1 0 0 0">
+                <inertial mass="1.7300000190734863" pos="-0.0060120001435279846 0.00025899999309331179 -0.12431800365447998" quat="0.99757256717081177 0.0014404777720382787 -0.023948965217533678 0.065370829251540322" diaginertia="0.034695062786340714 0.034537501633167267 0.0018584368517622352" />
+                <joint name="Left_Knee_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="0 2.3399996757507324" />
+                <body name="Ankle_Cross_Left" pos="0 0 -0.2800000011920929" quat="1 0 0 0">
+                  <inertial mass="0.072999998927116394" pos="-0.0037219999358057976 0 -0.0079809995368123055" quat="0.9941626717797396 0 0.10789152904547128 0" diaginertia="1.1341090612404514e-05 2.9000000722589903e-05 2.5658911908976734e-05" />
+                  <joint name="Left_Ankle_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-0.86999994516372681 0.34999996423721313" />
+                  <body name="left_foot_link" pos="0 0.00025000001187436283 -0.012000000104308128" quat="1 0 0 0">
+                    <inertial mass="0.68500000238418579" pos="-0.00024900000425986946 0 -0.0091399997472763062" quat="0.99331501851135195 0 -0.11543515062489566 0" diaginertia="0.0021871412172913551 0.0023849999997764826 0.0026978589594364166" />
+                    <joint name="Left_Ankle_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-0.43999996781349182 0.43999996781349182" />
+                    <geom name="left_foot_link_collision" pos="0.0099999997764825821 0 -0.014999999664723873" quat="1 0 0 0" rgba=".28 .34 .40 1" type="box" size="0.11150000244379044 0.05000000074505806 0.014999999664723873" />
+                  </body>
+                </body>
+                <geom name="Shank_Left_collision" pos="0 0 -0.11999999731779099" quat="1 0 0 0" rgba=".28 .34 .40 1" type="cylinder" size="0.05000000074505806 0.075000002980232239" />
+              </body>
+              <geom name="Hip_Yaw_Left_collision" pos="0 0 0" quat="1 0 0 0" rgba=".28 .34 .40 1" type="cylinder" size="0.05000000074505806 0.079999998211860657" />
+            </body>
+          </body>
+        </body>
+        <body name="Hip_Pitch_Right" pos="0 -0.10599999874830246 0" quat="1 0 0 0">
+          <inertial mass="1.0210000276565552" pos="0.00053399999160319567 0.0075139999389648438 -0.018082000315189362" quat="0.97344646127970058 -0.22840287737160694 0.014714859046684098 -0.0041935132806540385" diaginertia="0.0018055201508104801 0.0014632008969783783 0.0012492785463109612" />
+          <joint name="Right_Hip_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-1.7999999523162842 1.5699999332427979" />
+          <body name="Hip_Roll_Right" pos="0 0 -0.019999999552965164" quat="1 0 0 0">
+            <inertial mass="0.38499999046325684" pos="0.0010989999864250422 2.4000000848900527e-05 -0.053748000413179398" quat="0.99996404687651497 0 -0.0084796789056457017 0" diaginertia="0.001517288270406425 0.0017430000007152557 0.00051471160259097815" />
+            <joint name="Right_Hip_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-1.5699999332427979 0.20000004768371582" />
+            <body name="Hip_Yaw_Right" pos="0 0 -0.081854000687599182" quat="1 0 0 0">
+              <inertial mass="2.1700000762939453" pos="-0.0071910000406205654 -0.00014899999951012433 -0.089220002293586731" quat="0.99886884340468018 0.001467399008651385 -0.046104984408862883 -0.01154169953708906" diaginertia="0.025329794734716415 0.025762313976883888 0.0025938930921256542" />
+              <joint name="Right_Hip_Yaw" type="hinge" pos="0 0 0" axis="0 0 1" range="-0.99999994039535522 0.99999994039535522" />
+              <body name="Shank_Right" pos="-0.014000000432133675 0 -0.13400000333786011" quat="1 0 0 0">
+                <inertial mass="1.7899999618530273" pos="-0.0057410001754760742 -0.00054099998669698834 -0.12260200083255768" quat="0.99925999235433993 -0.0005809843566388274 -0.023460455326882738 -0.030475189466798298" diaginertia="0.035171683877706528 0.034957431256771088 0.0019658904056996107" />
+                <joint name="Right_Knee_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="0 2.3399996757507324" />
+                <body name="Ankle_Cross_Right" pos="0 0 -0.2800000011920929" quat="1 0 0 0">
+                  <inertial mass="0.072999998927116394" pos="-0.0037219999358057976 0 -0.0079809995368123055" quat="0.9941626717797396 0 0.10789152904547128 0" diaginertia="1.1341090612404514e-05 2.9000000722589903e-05 2.5658911908976734e-05" />
+                  <joint name="Right_Ankle_Pitch" type="hinge" pos="0 0 0" axis="0 1 0" range="-0.86999994516372681 0.34999996423721313" />
+                  <body name="right_foot_link" pos="0 -0.00025000001187436283 -0.012000000104308128" quat="1 0 0 0">
+                    <inertial mass="0.68500000238418579" pos="-0.00024799999664537609 0 -0.0091399997472763062" quat="0.99331501851135195 0 -0.11543515062489566 0" diaginertia="0.0021871412172913551 0.0023849999997764826 0.0026978589594364166" />
+                    <joint name="Right_Ankle_Roll" type="hinge" pos="0 0 0" axis="1 0 0" range="-0.43999996781349182 0.43999996781349182" />
+                    <geom name="right_foot_link_collision" pos="0.0099999997764825821 0 -0.014999999664723873" quat="1 0 0 0" rgba=".28 .34 .40 1" type="box" size="0.11150000244379044 0.05000000074505806 0.014999999664723873" />
+                  </body>
+                </body>
+                <geom name="Shank_Right_collision" pos="0 0 -0.11999999731779099" quat="1 0 0 0" rgba=".28 .34 .40 1" type="cylinder" size="0.05000000074505806 0.075000002980232239" />
+              </body>
+              <geom name="Hip_Yaw_Right_collision" pos="0 0 0" quat="1 0 0 0" rgba=".28 .34 .40 1" type="cylinder" size="0.05000000074505806 0.079999998211860657" />
+            </body>
+          </body>
+        </body>
+      </body>
+      <geom name="Trunk_collision" pos="0.059999998658895493 0 0.11999999731779099" quat="1 0 0 0" rgba=".28 .34 .40 1" type="box" size="0.075000002980232239 0.10000000149011612 0.15000000596046448" />
+    </body>
+  </worldbody>
+  <actuator>
+    <general name="AAHead_yaw" joint="AAHead_yaw" gainprm="20" biastype="affine" biasprm="0 -20 -2" ctrlrange="-1.5699999332427979 1.5699999332427979" forcerange="-10 10" />
+    <general name="Head_pitch" joint="Head_pitch" gainprm="20" biastype="affine" biasprm="0 -20 -2" ctrlrange="-0.35000002384185791 1.2199999094009399" forcerange="-10 10" />
+    <general name="Left_Shoulder_Pitch" joint="Left_Shoulder_Pitch" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-3.3099997043609619 1.2200000286102295" forcerange="-18 18" />
+    <general name="Left_Shoulder_Roll" joint="Left_Shoulder_Roll" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-1.7400000095367432 1.5699999332427979" forcerange="-18 18" />
+    <general name="Left_Elbow_Pitch" joint="Left_Elbow_Pitch" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-2.2699999809265137 2.2699999809265137" forcerange="-18 18" />
+    <general name="Left_Elbow_Yaw" joint="Left_Elbow_Yaw" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-2.4399998188018799 0" forcerange="-18 18" />
+    <general name="Right_Shoulder_Pitch" joint="Right_Shoulder_Pitch" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-3.3099997043609619 1.2200000286102295" forcerange="-18 18" />
+    <general name="Right_Shoulder_Roll" joint="Right_Shoulder_Roll" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-1.5699999332427979 1.7400000095367432" forcerange="-18 18" />
+    <general name="Right_Elbow_Pitch" joint="Right_Elbow_Pitch" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="-2.2699999809265137 2.2699999809265137" forcerange="-18 18" />
+    <general name="Right_Elbow_Yaw" joint="Right_Elbow_Yaw" gainprm="36" biastype="affine" biasprm="0 -36 -2.6832815729997477" ctrlrange="0 2.4399998188018799" forcerange="-18 18" />
+    <general name="Waist" joint="Waist" gainprm="60" biastype="affine" biasprm="0 -60 -3.4641016151377544" ctrlrange="-1.5699999332427979 1.5699999332427979" forcerange="-30 30" />
+    <general name="Left_Hip_Pitch" joint="Left_Hip_Pitch" gainprm="80" biastype="affine" biasprm="0 -80 -4" ctrlrange="-1.7999999523162842 1.5699999332427979" forcerange="-45 45" />
+    <general name="Left_Hip_Roll" joint="Left_Hip_Roll" gainprm="60" biastype="affine" biasprm="0 -60 -3.4641016151377544" ctrlrange="-0.20000004768371582 1.5699999332427979" forcerange="-30 30" />
+    <general name="Left_Hip_Yaw" joint="Left_Hip_Yaw" gainprm="60" biastype="affine" biasprm="0 -60 -3.4641016151377544" ctrlrange="-0.99999994039535522 0.99999994039535522" forcerange="-30 30" />
+    <general name="Left_Knee_Pitch" joint="Left_Knee_Pitch" gainprm="80" biastype="affine" biasprm="0 -80 -4" ctrlrange="0 2.3399996757507324" forcerange="-60 60" />
+    <general name="Left_Ankle_Pitch" joint="Left_Ankle_Pitch" gainprm="48" biastype="affine" biasprm="0 -48 -3.0983866769659336" ctrlrange="-0.86999994516372681 0.34999996423721313" forcerange="-24 24" />
+    <general name="Left_Ankle_Roll" joint="Left_Ankle_Roll" gainprm="30" biastype="affine" biasprm="0 -30 -2.4494897427831779" ctrlrange="-0.43999996781349182 0.43999996781349182" forcerange="-15 15" />
+    <general name="Right_Hip_Pitch" joint="Right_Hip_Pitch" gainprm="80" biastype="affine" biasprm="0 -80 -4" ctrlrange="-1.7999999523162842 1.5699999332427979" forcerange="-45 45" />
+    <general name="Right_Hip_Roll" joint="Right_Hip_Roll" gainprm="60" biastype="affine" biasprm="0 -60 -3.4641016151377544" ctrlrange="-1.5699999332427979 0.20000004768371582" forcerange="-30 30" />
+    <general name="Right_Hip_Yaw" joint="Right_Hip_Yaw" gainprm="60" biastype="affine" biasprm="0 -60 -3.4641016151377544" ctrlrange="-0.99999994039535522 0.99999994039535522" forcerange="-30 30" />
+    <general name="Right_Knee_Pitch" joint="Right_Knee_Pitch" gainprm="80" biastype="affine" biasprm="0 -80 -4" ctrlrange="0 2.3399996757507324" forcerange="-60 60" />
+    <general name="Right_Ankle_Pitch" joint="Right_Ankle_Pitch" gainprm="48" biastype="affine" biasprm="0 -48 -3.0983866769659336" ctrlrange="-0.86999994516372681 0.34999996423721313" forcerange="-24 24" />
+    <general name="Right_Ankle_Roll" joint="Right_Ankle_Roll" gainprm="30" biastype="affine" biasprm="0 -30 -2.4494897427831779" ctrlrange="-0.43999996781349182 0.43999996781349182" forcerange="-15 15" />
+  </actuator>
+</mujoco>

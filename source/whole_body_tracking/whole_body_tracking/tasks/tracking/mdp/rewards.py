@@ -95,9 +95,17 @@ def contact_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg) -> torch.T
 def left_foot_right_foot_collision(
     env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: float = 1.0
 ) -> torch.Tensor:
-    """Penalize left-foot collisions with the right foot using filtered contact forces."""
+    """Penalize foot-to-foot forces, using history when the sensor API provides it.
+
+    Older Isaac Lab versions expose only the current filtered force matrix. Do
+    not substitute net forces: those also include ordinary floor contact.
+    """
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
-    force_matrix_history = contact_sensor.data.force_matrix_w_history
+    force_matrix_history = getattr(contact_sensor.data, 'force_matrix_w_history', None)
+    if force_matrix_history is None:
+        force_matrix = contact_sensor.data.force_matrix_w
+        if force_matrix is not None:
+            force_matrix_history = force_matrix.unsqueeze(1)
     if force_matrix_history is None:
         return torch.zeros(
             contact_sensor.data.net_forces_w.shape[0],

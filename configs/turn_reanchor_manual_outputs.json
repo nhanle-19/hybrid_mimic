@@ -81,7 +81,7 @@
     ],
     "transition": "Quintic ramps; exact decoded zero throughout OFF plateaus.",
     "reference_and_controller_gains_unchanged": true,
-    "selected_trial": "outputs/turn_reanchor_cpu_tuning_20261023/mu030_early85_final800",
+    "selected_trial": "outputs/motion_preparation/2026-10-23_turn_reanchor/mu030_early85_final800",
     "known_limitations": "Delayed physical touchdown and residual foot tilt; strict tracking is evaluated separately."
   },
   "decoded_weights": [

@@ -11,7 +11,7 @@
     "held_out_choice": "Quick advance and crouch-to-ready represent different failed motion families.",
     "baseline_checkpoint": "logs/rsl_rl/force/2026-11-27_04-00-54_force_dr_fixed_pd/model_6999.pt",
     "baseline_checkpoint_sha256": "906a8412533ffbbbbe3cc60fcb0ab272a29aecb4c7e7c4249a0ee3acd23c09dc",
-    "evidence_results": "outputs/momentum_expanded_evaluation_20261129/results.json",
+    "evidence_results": "outputs/evaluations/force/2026-11-29_momentum_expanded/results.json",
     "evidence_results_sha256": "2f5908e565c0c287086b66650410eb5498707df2de5925a634e956b7518388c2"
   },
   "evaluation": {

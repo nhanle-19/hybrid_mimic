@@ -24,7 +24,7 @@ and `force/verification.json` record the current scope and comparison.
 
 The following sections preserve the earlier tuning investigation. Their numerical
 results and exact-repeat claims refer to the pre-correction table. Its comparison
-metrics remain in `outputs/manual_contact_fix_20261023/comparison.json`; the old
+metrics remain in `outputs/motion_preparation/crawl/2026-10-23_manual_contact_fix/comparison.json`; the old
 case backup was removed during output cleanup. The [output index](../outputs/index.html)
 lists retained evidence.
 
@@ -55,7 +55,7 @@ the three full-rate reruns exactly matches its original trajectory, torques
 and QP-rate force samples, proving that added measurement did not change
 control. `force/friction_tuning.json` contains all seven comparisons and full-rate
 checks; the three full-rate reruns, summary metrics and analysis scripts are in
-`outputs/crawl_friction_tuning_20261023/`.
+`outputs/motion_preparation/crawl/2026-10-23_friction/`.
 
 The previous full-duration run rose 3.87 cm above the reference and dropped at
 up to 0.348 m/s. Increasing the QP's vertical momentum weight from 1 to 10
@@ -84,7 +84,7 @@ alone did not remove it. The body remains physically torque-driven, with no
 pose resets, external support, or altered collision restitution.
 
 Comparison metrics and the selected independent replay remain in
-`outputs/crawl_soft_landing_20261023/`. Superseded candidate rollouts and the
+`outputs/motion_preparation/crawl/2026-10-23_soft_landing/`. Superseded candidate rollouts and the
 preceding case backup were removed. The standard case contains the actual video
 and a synchronized previous/tuned comparison.
 These comparisons used the archived crawl-specific gains. Current runtime
@@ -138,7 +138,7 @@ the reference. Its final root-position error is approximately
 error is 13.39 degrees. Stronger tracking alone was not the change responsible
 for the improvement; the established 1600/80 posture gains are retained.
 
-The small hand-anchoring candidate under `outputs/crawl_smooth_tuning_20261023/anchored/`
+The small hand-anchoring candidate under `outputs/motion_preparation/crawl/2026-10-23_smoothing/anchored/`
 was not selected or physically tested. The successful run uses the smoothed
 reference without that additional edit.
 
@@ -197,7 +197,7 @@ failed check comes from deliberately zeroed fallback outputs, not the solver's
 pre-fallback physical residual (below 7e-13). Sampled convergence stalls around
 1e-9 to 1e-8; accepting the runtime tolerance of 1e-6 gives successful sampled
 solves but does not meet the old 0.002 Nm cross-solver torque-parity criterion.
-This limitation is retained in `outputs/crawl_smooth_tuning_20261023/selected_offline/`.
+This limitation is retained in `outputs/motion_preparation/crawl/2026-10-23_smoothing/selected_offline/`.
 Independent OSQP snapshot audits also remain incomplete: 11 snapshots fail
 at tolerance 1e-12 (`selected_osqp/`), and 4 fail at 1e-9
 (`selected_osqp_1e9/`, frames 117, 291, 296, 484). Accepted outputs meet the
@@ -215,7 +215,7 @@ The selected case is `eval_data/reference_crawl_forward/`. Its `validation.json`
 links geometry, dynamic feasibility, replay, gates and numerical audits;
 `reproduction.json` records inputs and commands. Selected anchoring and solver
 audits, comparison summaries and contact evidence remain in
-`outputs/crawl_smooth_tuning_20261023/`; superseded raw trials were removed.
+`outputs/motion_preparation/crawl/2026-10-23_smoothing/`; superseded raw trials were removed.
 
 Earlier investigations are historical, using the unsmoothed reference:
 
@@ -229,4 +229,4 @@ Earlier investigations are historical, using the unsmoothed reference:
   5.857 / 7.618 / 8.068 seconds. These are superseded by the current mu=0.2 run.
 
 Those superseded raw trials were removed during output cleanup. The earlier detailed diagnosis is retained
-in `outputs/crawl_smooth_tuning_20261023/before_smoothing/docs/`.
+in `outputs/motion_preparation/crawl/2026-10-23_smoothing/before_smoothing/docs/`.

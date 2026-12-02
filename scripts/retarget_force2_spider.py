@@ -23,7 +23,7 @@ from dsms_t1_model import ROOT, build_model, load_reference, sha
 
 REPO = ROOT / 'spider'
 INPUT = ROOT / 'retargeted_motion/training_list'
-DEFAULT_OUTPUT = ROOT / 'outputs/force2_spider_full70'
+DEFAULT_OUTPUT = ROOT / 'outputs/motion_preparation/spider_default_partial'
 sys.path.insert(0, str(REPO))
 
 

@@ -107,9 +107,9 @@ foot wrench. The evaluation suite rejects results from previous cap layouts.
 
 The 2026-11-05 fixed-midpoint manual retry used the archived caps, posture gains
 1600/40, 600 N maximum per foot, seed 42, and the same four 500-frame references
-as `outputs/force_manual_slide_stand_sway_20261105`. Each replay started at frame
+as `outputs/evaluations/force/2026-11-05_manual_slide_stand_sway`. Each replay started at frame
 zero with the existing torso guards. The experimental results are in
-[`outputs/force_manual_midpoint_20261105`](../outputs/force_manual_midpoint_20261105/report.html).
+[`outputs/evaluations/force/2026-11-05_manual_midpoint_gains`](../outputs/evaluations/force/2026-11-05_manual_midpoint_gains/report.html).
 
 | Manual case | Previous four-corner frames | Fixed-midpoint frames |
 | --- | ---: | ---: |

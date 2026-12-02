@@ -107,8 +107,8 @@ def validate(directory):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--directory', type=Path, default=ROOT/'outputs/contact_training_build_20261115/staging')
-    parser.add_argument('--output', type=Path, default=ROOT/'outputs/contact_training_build_20261115/validation.json')
+    parser.add_argument('--directory', type=Path, default=ROOT/'outputs/motion_preparation/contact/2026-11-15_training_build/staging')
+    parser.add_argument('--output', type=Path, default=ROOT/'outputs/motion_preparation/contact/2026-11-15_training_build/validation.json')
     args = parser.parse_args()
     report = validate(args.directory)
     args.output.write_text(json.dumps(report, indent=2)+'\n')

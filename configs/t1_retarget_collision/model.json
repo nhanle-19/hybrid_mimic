@@ -1,0 +1,233 @@
+{
+  "model": "configs/t1_retarget_collision/t1_force2.xml",
+  "model_sha256": "0015d4924909cc4237c14396fcde4ec9ff0c7cc50d2caede8fa8c02fd539ffa2",
+  "mass_kg": 31.61435756087303,
+  "source_dynamics_sha256": "2da5bc3b026b7f38755b975551f4f2ba3c4b028ef57777877b3520c3f19af4f0",
+  "source_usd_layers": {
+    "t1.usd": "37870732d9077f3a88442538656c3c3a079b882ae3ccff83e2785fc6dad25d4a",
+    "t1_physics.usd": "416605f3fb0d77b8be93eda1a27aa5eb40312d61f7d2f86fab92e7f88264c8a0",
+    "t1_sensor.usd": "be57eba5ce779d5ccda0d3f3825a6fd94d734859f9349138aeacfc16b37a002e",
+    "t1_base.usd": "327c093eb73eaf9513bf32778e7206262f95473543965dd0b606996de0de2f76"
+  },
+  "geometry_sha256": "bf47e2e3123e4572f618e0d3fe613371e170893047c3027a167b3aba8275b46a",
+  "colliders": [
+    {
+      "source": "/T1/Trunk/collisions/mesh_0/box",
+      "body": "Trunk",
+      "name": "Trunk_collision",
+      "pos": "0.059999998658895493 0 0.11999999731779099",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "box",
+      "size": "0.075000002980232239 0.10000000149011612 0.15000000596046448"
+    },
+    {
+      "source": "/T1/H2/collisions/mesh_0/sphere",
+      "body": "H2",
+      "name": "H2_collision",
+      "pos": "0.0099999997764825821 0 0.10999999940395355",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "sphere",
+      "size": "0.079999998211860657"
+    },
+    {
+      "source": "/T1/AL3/collisions/mesh_0/cylinder",
+      "body": "AL3",
+      "name": "AL3_collision",
+      "pos": "0 0.05000000074505806 0",
+      "quat": "0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.029999999329447746 0.075000002980232253"
+    },
+    {
+      "source": "/T1/left_hand_link/collisions/mesh_0/cylinder",
+      "body": "left_hand_link",
+      "name": "left_hand_link_collision",
+      "pos": "0 0.12999999523162842 0",
+      "quat": "0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.029999999329447746 0.087499998509883894"
+    },
+    {
+      "source": "/T1/AR3/collisions/mesh_0/cylinder",
+      "body": "AR3",
+      "name": "AR3_collision",
+      "pos": "0 -0.05000000074505806 0",
+      "quat": "0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.029999999329447746 0.075000002980232253"
+    },
+    {
+      "source": "/T1/right_hand_link/collisions/mesh_0/cylinder",
+      "body": "right_hand_link",
+      "name": "right_hand_link_collision",
+      "pos": "0 -0.12999999523162842 0",
+      "quat": "0.70710551738739003 0.70710804498344615 0 1.4622599375396588e-25",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.029999999329447746 0.087499998509883894"
+    },
+    {
+      "source": "/T1/Hip_Yaw_Left/collisions/mesh_0/cylinder",
+      "body": "Hip_Yaw_Left",
+      "name": "Hip_Yaw_Left_collision",
+      "pos": "0 0 0",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.05000000074505806 0.079999998211860657"
+    },
+    {
+      "source": "/T1/Shank_Left/collisions/mesh_0/cylinder",
+      "body": "Shank_Left",
+      "name": "Shank_Left_collision",
+      "pos": "0 0 -0.11999999731779099",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.05000000074505806 0.075000002980232239"
+    },
+    {
+      "source": "/T1/left_foot_link/collisions/mesh_0/box",
+      "body": "left_foot_link",
+      "name": "left_foot_link_collision",
+      "pos": "0.0099999997764825821 0 -0.014999999664723873",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "box",
+      "size": "0.11150000244379044 0.05000000074505806 0.014999999664723873"
+    },
+    {
+      "source": "/T1/Hip_Yaw_Right/collisions/mesh_0/cylinder",
+      "body": "Hip_Yaw_Right",
+      "name": "Hip_Yaw_Right_collision",
+      "pos": "0 0 0",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.05000000074505806 0.079999998211860657"
+    },
+    {
+      "source": "/T1/Shank_Right/collisions/mesh_0/cylinder",
+      "body": "Shank_Right",
+      "name": "Shank_Right_collision",
+      "pos": "0 0 -0.11999999731779099",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "cylinder",
+      "size": "0.05000000074505806 0.075000002980232239"
+    },
+    {
+      "source": "/T1/right_foot_link/collisions/mesh_0/box",
+      "body": "right_foot_link",
+      "name": "right_foot_link_collision",
+      "pos": "0.0099999997764825821 0 -0.014999999664723873",
+      "quat": "1 0 0 0",
+      "rgba": ".28 .34 .40 1",
+      "type": "box",
+      "size": "0.11150000244379044 0.05000000074505806 0.014999999664723873"
+    }
+  ],
+  "motors": {
+    "Waist": {
+      "effort": 30.0,
+      "speed": 10.88
+    },
+    "Left_Hip_Pitch": {
+      "effort": 45.0,
+      "speed": 12.5
+    },
+    "Left_Hip_Roll": {
+      "effort": 30.0,
+      "speed": 10.9
+    },
+    "Left_Hip_Yaw": {
+      "effort": 30.0,
+      "speed": 10.9
+    },
+    "Left_Knee_Pitch": {
+      "effort": 60.0,
+      "speed": 11.7
+    },
+    "Right_Hip_Pitch": {
+      "effort": 45.0,
+      "speed": 12.5
+    },
+    "Right_Hip_Roll": {
+      "effort": 30.0,
+      "speed": 10.9
+    },
+    "Right_Hip_Yaw": {
+      "effort": 30.0,
+      "speed": 10.9
+    },
+    "Right_Knee_Pitch": {
+      "effort": 60.0,
+      "speed": 11.7
+    },
+    "Left_Ankle_Pitch": {
+      "effort": 24,
+      "speed": 18.8
+    },
+    "Left_Ankle_Roll": {
+      "effort": 15,
+      "speed": 12.4
+    },
+    "Right_Ankle_Pitch": {
+      "effort": 24,
+      "speed": 18.8
+    },
+    "Right_Ankle_Roll": {
+      "effort": 15,
+      "speed": 12.4
+    },
+    "Left_Shoulder_Pitch": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Left_Shoulder_Roll": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Left_Elbow_Pitch": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Left_Elbow_Yaw": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Right_Shoulder_Pitch": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Right_Shoulder_Roll": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Right_Elbow_Pitch": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "Right_Elbow_Yaw": {
+      "effort": 18.0,
+      "speed": 18.8
+    },
+    "AAHead_yaw": {
+      "effort": 10.0,
+      "speed": 10.0
+    },
+    "Head_pitch": {
+      "effort": 10.0,
+      "speed": 10.0
+    }
+  },
+  "friction": 0.6,
+  "zero_passive_actuator_dynamics": true,
+  "limitation": "MuJoCo contact dynamics differ from PhysX; this is not a PhysX or hardware feasibility certificate.",
+  "purpose": "Portable frozen USD-derived collision geometry for T1 retargeting validation; generated by scripts/dsms_t1_model.py."
+}

@@ -19,7 +19,7 @@ from crawl_force_schedule import ROOT, digest
 
 def main():
     source_path = ROOT/'ACCAD/Female1General_c3d/A11_-_crawl_forward_stageii.npz'
-    raw_path = ROOT/'outputs/crawl_feasibility_20261022/female1_forward_raw.npz'
+    raw_path = ROOT/'outputs/motion_preparation/crawl/2026-10-22_feasibility/female1_forward_raw.npz'
     repaired_path = ROOT/'retargeted_motion/a11_crawl_forward_female1_t1.npz'
     geometry_path = ROOT/'eval_data/reference_crawl_forward/contact_geometry.npz'
     output = ROOT/'eval_data/reference_crawl_forward/hand_motion'

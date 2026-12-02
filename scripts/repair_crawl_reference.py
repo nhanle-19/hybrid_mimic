@@ -21,7 +21,7 @@ from check_crawl_support import surface_groups
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW = ROOT / "outputs/crawl_feasibility_20261022/female1_forward_raw.npz"
+RAW = ROOT / "outputs/motion_preparation/crawl/2026-10-22_feasibility/female1_forward_raw.npz"
 MODEL = ROOT / "GMR/assets/booster_t1/T1_serial.xml"
 SUPPORTS = ("left_knee", "right_knee", "left_hand", "right_hand")
 
@@ -153,7 +153,7 @@ def project(geometry, base, target, initial=None, maxiter=150, hand_targets=(), 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "outputs/crawl_repair/corrected.npz")
+    parser.add_argument("--output", type=Path, default=ROOT / "outputs/motion_preparation/crawl/reference_repair/corrected.npz")
     parser.add_argument("--frames", type=int, nargs="*", help="Specific frames for feasibility probes only")
     parser.add_argument("--smooth-passes", type=int, default=5)
     args = parser.parse_args()
