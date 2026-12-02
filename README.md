@@ -252,6 +252,44 @@ in place of the fixed termination penalty.
 See [WBC-ACC validation and evaluation](docs/wbc_acc_controller.md) for the current
 tracking limitations and evaluation commands.
 
+### Two-GPU FORCE training on the HDM05 dataset
+
+From the repository root, after the prepared dataset has been copied to the
+server and GPUs 0 and 1 are available:
+
+```bash
+conda activate hybridmimic
+wandb login  # only needed if W&B is not already authenticated
+CUDA_VISIBLE_DEVICES=0,1 bash scripts/train_force_2gpu.sh
+```
+
+The launcher selects `Tracking-WBC-FORCE-T1-v0` and
+`retargeted_motion/hdm05_feet_only_v2/train`, sets writable cache paths, and
+uses W&B project `hybrid_mimic`. It starts a fresh run with **4096 environments
+per GPU, 8192 total**, for 30000 PPO iterations. Trailing arguments override
+these defaults; for example, `--num_envs 64 --max_iterations 3` is a short
+integration check. The prepared dataset is ignored by Git and must already
+exist on the server.
+
+RSL-RL synchronizes policy gradients through NCCL. This repository additionally
+pools observation-normalizer statistics, rollout advantage normalization, and
+FORCE metric numerators/counts across ranks. Each rank has a different seed;
+clip selection and adaptive phase sampling run independently on each GPU.
+Rank 0 writes W&B logs and checkpoints. `distributed_verification.json` checks
+that both ranks finish with identical, finite policy and normalizer state.
+Optional stage profiles use separate filenames per rank.
+
+With 24 steps per environment, each update collects 196608 transitions instead
+of 98304 at 4096 total environments. Learning rate, PPO epochs, rewards, controller,
+and motion boundaries retain their configured values. The larger batch changes
+the optimization trajectory; a successful smoke test verifies execution and
+synchronization, not eventual tracking quality or a twofold speedup. Compare
+trained checkpoints using the fixed hard16 suite. FORCE completion/diagnostic
+metrics and losses aggregate both ranks; RSL-RL's standard `Train/mean_reward`
+and `Train/mean_episode_length` retain its rank-0 recent-episode buffer semantics.
+`WBCForce/Sampling/*` describes the active environment population at each
+rollout boundary, not coverage of every motion phase.
+
 ### Train WBC-FORCE
 
 The NN outputs **ten actions**: eight raw force caps (left sole corners 0–3,
@@ -489,8 +527,11 @@ python scripts/rsl_rl/train.py \
 equal probability, then samples its phase adaptively; 20% of starts are at that
 clip's frame zero. Each episode ends at its own clip boundary. Reference
 lookahead, derivative calculations, unloading lead-in and 100-point reward
-normalization remain within that clip. `WBCForce/Motion/<clip_name>/*` reports
-separate sampling, completion and cap statistics. The actor receives 576 values:
+normalization remain within that clip. Each clip has one metric,
+`WBCForce/Motion/<clip_name>/full_success_percent`: success among ended episodes
+that started at frame zero. It is omitted for rollouts with no eligible episodes.
+Sampling, contact, cap, and reward diagnostics are reported across all motions.
+The actor receives 576 values:
 59 current reference values, four future sole-corner frames of 48 values each,
 five measured-state frames of 59 values each, and a separate 30-value reference
 momentum block. That block contains linear XYZ followed by angular XYZ momentum

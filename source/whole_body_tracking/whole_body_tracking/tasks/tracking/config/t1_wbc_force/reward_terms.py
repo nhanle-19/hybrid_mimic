@@ -96,8 +96,6 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.metrics.mean('Sampling/start_phase_percent', local_frame.float()*100./lengths, first)
         self.metrics.mean('Sampling/start_frame_zero_percent', (local_frame == 0).float()*100., first)
         self.metrics.mean('Sampling/start_final_sixth_percent', (local_frame >= lengths*5/6).float()*100., first)
-        for clip, name in self._clip_names():
-            self.metrics.count(f'Motion/{name}/start_count', first & (self.episode_clip_id == clip))
         # A held endpoint or an internal clip wrap must not earn extra progress.
         new_frame = (frame > self.last_frame) & (frame >= 0) & (frame < self.frame_count)
         credited = new_frame & ~env.termination_manager.terminated
@@ -141,13 +139,6 @@ class MotionCompletionReward(_MotionScaledTerm):
             self.metrics.mean(f'Caps/{side}_mean', caps[:, i])
             self.metrics.mean(f'Caps/{side}_absolute_change', (caps[:, i]-self.previous_caps[:, i]).abs(), ~first)
         self.metrics.mean('Reward/completion_points_per_step', credited.float()*self.scale*env.step_dt*self.cfg.weight)
-        for clip, name in self._clip_names():
-            selected = self.episode_clip_id == clip
-            self.metrics.count(f'Motion/{name}/policy_steps', selected)
-            for i, side in enumerate(('left', 'right')):
-                self.metrics.mean(f'Motion/{name}/{side}_cap_mean', caps[:, i], selected)
-                self.metrics.mean(f'Motion/{name}/{side}_zero_cap_percent', (caps[:, i] == 0).float()*100., selected)
-                self.metrics.mean(f'Motion/{name}/{side}_cap_change', (caps[:, i]-self.previous_caps[:, i]).abs(), selected & ~first)
         self.previous_caps.copy_(caps)
         self.previous_reference.copy_(reference)
 
@@ -174,14 +165,11 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.metrics.count('FullMotion/episode_count', full)
         self.metrics.mean('FullMotion/completed_percent', completed.float()*100./lengths, full)
         self.metrics.mean('FullMotion/success_percent', success.float()*100., full)
+        # One curve per clip: successful frame-zero-to-end training episodes.
+        # Counts remain internal to the weighted mean, including across GPUs.
         for clip, name in self._clip_names():
-            selected = valid & (self.episode_clip_id[ids] == clip)
-            prefix = f'Motion/{name}'
-            self.metrics.count(f'{prefix}/episode_count', selected)
-            self.metrics.mean(f'{prefix}/success_percent', success.float()*100., selected)
-            self.metrics.mean(f'{prefix}/executed_clip_percent', completed.float()*100./lengths, selected)
-            self.metrics.count(f'{prefix}/full_episode_count', selected & full)
-            self.metrics.mean(f'{prefix}/full_success_percent', success.float()*100., selected & full)
+            selected = full & (self.episode_clip_id[ids] == clip)
+            self.metrics.mean(f'Motion/{name}/full_success_percent', success.float()*100., selected)
         manager = self._env.termination_manager
         for i, side in enumerate(('left', 'right')):
             hold = self.zero_swing_steps[ids, i]

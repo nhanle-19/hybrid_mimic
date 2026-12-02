@@ -1,4 +1,9 @@
 import os
+import json
+from pathlib import Path
+
+import torch
+import torch.distributed as dist
 
 from rsl_rl.env import VecEnv
 from rsl_rl.runners.on_policy_runner import OnPolicyRunner
@@ -7,6 +12,9 @@ from isaaclab_rl.rsl_rl import export_policy_as_onnx
 
 import wandb
 from whole_body_tracking.utils.exporter import attach_onnx_metadata, export_motion_policy_as_onnx
+from whole_body_tracking.utils.distributed_training import (
+    DistributedEmpiricalNormalization, normalize_global_advantages, state_fingerprint,
+)
 
 
 class MyOnPolicyRunner(OnPolicyRunner):
@@ -27,14 +35,97 @@ class MotionOnPolicyRunner(OnPolicyRunner):
     ):
         super().__init__(env, train_cfg, log_dir, device)
         self.registry_name = registry_name
+        if self.is_distributed:
+            if self.training_type != 'rl' or self.alg.rnd is not None:
+                raise ValueError('Distributed MotionOnPolicyRunner currently supports PPO without RND')
+            paths = [self.log_dir]
+            dist.broadcast_object_list(paths, src=0)
+            self.log_dir = paths[0]
+            sizes = [None] * self.gpu_world_size
+            dist.all_gather_object(sizes, (self.env.num_envs, self.num_steps_per_env))
+            if len(set(sizes)) != 1:
+                raise ValueError('Distributed PPO requires equal rollout sizes on all ranks')
+            if self.empirical_normalization:
+                for name in ('obs_normalizer', 'privileged_obs_normalizer'):
+                    original = getattr(self, name)
+                    normalizer = DistributedEmpiricalNormalization(
+                        original._mean.shape[1:], eps=original.eps, until=original.until).to(self.device)
+                    normalizer.load_state_dict(original.state_dict())
+                    setattr(self, name, normalizer)
+            self._local_compute_returns = self.alg.compute_returns
+            self.alg.compute_returns = self._distributed_compute_returns
+            self._local_update = self.alg.update
+            self.alg.update = self._distributed_update
+            self._distributed_force_values = {}
+
+    def _distributed_compute_returns(self, last_critic_obs):
+        self._local_compute_returns(last_critic_obs)
+        if not self.alg.normalize_advantage_per_mini_batch:
+            storage = self.alg.storage
+            storage.advantages = normalize_global_advantages(storage.returns - storage.values)
+
+    def _distributed_update(self):
+        # This hook runs on ALL ranks. Base runner.log/save only run on rank 0,
+        # so putting a collective in either method would deadlock training.
+        losses = self._local_update()
+        names = sorted(losses)
+        packed = torch.tensor([losses[n] for n in names], device=self.device)
+        dist.all_reduce(packed)
+        losses = dict(zip(names, (packed / self.gpu_world_size).tolist()))
+        metrics = getattr(self.env.unwrapped, '_wbc_force_metrics', None)
+        self._distributed_force_values = (
+            metrics.drain(distributed=True, device=self.device) if metrics is not None else {})
+        command = self.env.unwrapped.command_manager.get_term('motion')
+        motion = command.motion
+        counts = torch.bincount(motion.frame_clip_ids[command.time_steps], minlength=motion.num_clips)
+        self._local_clip_counts = counts.tolist()
+        dist.all_reduce(counts)
+        self._distributed_force_values.update({
+            'WBCForce/Sampling/active_clips': int((counts > 0).sum()),
+            'WBCForce/Sampling/min_active_envs_per_clip': int(counts.min()),
+            'WBCForce/Sampling/max_active_envs_per_clip': int(counts.max()),
+        })
+        dr = getattr(self.env.unwrapped, '_force2_domain_randomization_metrics', {})
+        for suffix, operation in (('_min', dist.ReduceOp.MIN), ('_max', dist.ReduceOp.MAX),
+                                  ('_total', dist.ReduceOp.SUM)):
+            keys = sorted(n for n in dr if n.endswith(suffix))
+            if keys:
+                values = torch.tensor([dr[n] for n in keys], device=self.device, dtype=torch.float64)
+                dist.all_reduce(values, op=operation)
+                self._distributed_force_values.update(
+                    {f'DomainRandomization/{n}': v for n, v in zip(keys, values.tolist())})
+        return losses
+
+    def learn(self, num_learning_iterations, init_at_random_ep_len=False):
+        super().learn(num_learning_iterations, init_at_random_ep_len)
+        if self.is_distributed:
+            state = state_fingerprint({'policy': self.alg.policy, 'actor_normalizer': self.obs_normalizer,
+                                       'critic_normalizer': self.privileged_obs_normalizer})
+            state.update(rank=self.gpu_global_rank, device=str(self.device), num_envs=self.env.num_envs,
+                         seed=self.env.unwrapped.cfg.seed, learning_rate=self.alg.learning_rate,
+                         active_envs_per_clip=getattr(self, '_local_clip_counts', []))
+            ranks = [None] * self.gpu_world_size
+            dist.all_gather_object(ranks, state)
+            passed = (all(rank['finite'] for rank in ranks)
+                      and len({rank['sha256'] for rank in ranks}) == 1
+                      and len({rank['learning_rate'] for rank in ranks}) == 1)
+            report = dict(passed=passed, world_size=self.gpu_world_size,
+                          total_envs=sum(rank['num_envs'] for rank in ranks), ranks=ranks)
+            if not self.disable_logs and self.log_dir:
+                Path(self.log_dir, 'distributed_verification.json').write_text(json.dumps(report, indent=2)+'\n')
+            if not passed:
+                raise RuntimeError('Distributed policy/normalizer verification failed; see distributed_verification.json')
 
     def log(self, locs: dict, width: int = 80, pad: int = 35):
         metrics = getattr(self.env.unwrapped, '_wbc_force_metrics', None)
         if metrics is None:
             return super().log(locs, width, pad)
-        values = metrics.drain()
-        for name, value in getattr(self.env.unwrapped, '_force2_domain_randomization_metrics', {}).items():
-            values['DomainRandomization/'+name] = value
+        if getattr(self, 'is_distributed', False):
+            values = dict(self._distributed_force_values)
+        else:
+            values = metrics.drain()
+            for name, value in getattr(self.env.unwrapped, '_force2_domain_randomization_metrics', {}).items():
+                values['DomainRandomization/'+name] = value
         policy = self.alg.policy
         std = policy.std if hasattr(policy, 'std') else policy.log_std.exp()
         per_foot = std[:8].reshape(2, -1)

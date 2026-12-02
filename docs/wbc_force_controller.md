@@ -328,12 +328,18 @@ the hand-designed action tables as training targets.
 The FORCE runner writes the following to TensorBoard/W&B once per PPO rollout.
 Rates use accumulated numerators and denominators, not averages of unequal reset
 batches. Conditional metrics are omitted when no eligible samples occur;
-terminal output shows `n/a`. Counts are provided alongside sparse metrics.
+terminal output shows `n/a`. Aggregate counts accompany sparse metrics.
+Each motion has only `WBCForce/Motion/<clip_name>/full_success_percent`, the
+success rate of ended episodes that started at frame zero. Per-motion sample
+counts remain internal to the weighted mean; sampling, cap, and partial-progress
+diagnostics are logged only across all motions. Two-GPU runs combine numerators
+and denominators before computing the success rate.
 Contact metrics use sampled training actions; deterministic policy behavior
 still requires a separate evaluation.
 
 | Metric prefix (under `WBCForce/`) | Meaning |
 | --- | --- |
+| `Motion/<clip_name>/full_success_percent` | The only per-motion curve: successful frame-zero-to-end episodes, omitted when none ended during the rollout. |
 | `FullMotion/episode_count`, `success_percent`, `completed_percent` | Ended training episodes whose first executed frame was zero. Success means surviving to the last frame, not accurate motion tracking. These use sampled training actions, not deterministic evaluation. |
 | `Episode/count`, `suffix_success_percent`, `suffix_completed_percent`, `executed_clip_percent` | Separate successful short suffixes from the fraction of a whole clip actually executed. Failure wins over simultaneous clip completion. |
 | `Sampling/start_count`, `start_phase_percent`, `start_frame_zero_percent`, `start_final_sixth_percent` | Actual starts observed during this rollout, including ongoing episodes. |

@@ -8,6 +8,7 @@
 """Launch Isaac Sim Simulator first."""
 
 import argparse
+import os
 import sys
 
 from isaaclab.app import AppLauncher
@@ -20,7 +21,8 @@ parser = argparse.ArgumentParser(description="Train an RL agent with RSL-RL.")
 parser.add_argument("--video", action="store_true", default=False, help="Record videos during training.")
 parser.add_argument("--video_length", type=int, default=200, help="Length of the recorded video (in steps).")
 parser.add_argument("--video_interval", type=int, default=2000, help="Interval between video recordings (in steps).")
-parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
+parser.add_argument("--num_envs", type=int, default=None, help="Number of environments per GPU/process.")
+parser.add_argument("--distributed", action="store_true", help="Train with one torchrun process per GPU.")
 parser.add_argument("--task", type=str, default="Tracking-WBC-FORCE-T1-v0",
                     help="Task name (default: FORCE with domain randomization).")
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
@@ -45,6 +47,9 @@ AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
 if args_cli.profile_env_steps < 0:
     parser.error('--profile_env_steps must be nonnegative')
+world_size = int(os.environ.get('WORLD_SIZE', '1'))
+if args_cli.distributed != (world_size > 1):
+    parser.error('Multi-GPU training requires both --distributed and torchrun --nproc_per_node=N (N > 1)')
 
 # always enable cameras to record video
 if args_cli.video:
@@ -67,7 +72,6 @@ import platform
 import time
 from collections import defaultdict
 from pathlib import Path
-import os
 import torch
 from datetime import datetime
 
@@ -263,8 +267,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # set the environment seed
     # note: certain randomizations occur in the environment initialization so we set the seed here
+    if args_cli.distributed:
+        agent_cfg.seed += app_launcher.global_rank
+        env_cfg.sim.device = f'cuda:{app_launcher.local_rank}'
+    else:
+        env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
     env_cfg.seed = agent_cfg.seed
-    env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
     # Keep PPO, rollout storage and simulation on the same device.
     agent_cfg.device = env_cfg.sim.device
 
@@ -300,11 +308,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
-    if args_cli.profile_env_steps:
-        EnvStepProfiler(env.unwrapped, pathlib.Path(log_dir) / 'performance_profile.json',
-                        steps=args_cli.profile_env_steps)
     # wrap for video recording
-    if args_cli.video:
+    if args_cli.video and (not args_cli.distributed or app_launcher.global_rank == 0):
         video_kwargs = {
             "video_folder": os.path.join(log_dir, "videos", "train"),
             "step_trigger": lambda step: step % args_cli.video_interval == 0,
@@ -326,19 +331,33 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     runner = OnPolicyRunner(
         env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device, registry_name=registry_name
     )
+    # The runner broadcasts rank 0's directory after NCCL initialization.
+    log_dir = runner.log_dir
+    if args_cli.profile_env_steps:
+        filename = (f'performance_profile_rank{runner.gpu_global_rank}.json'
+                    if args_cli.distributed else 'performance_profile.json')
+        EnvStepProfiler(env.unwrapped, pathlib.Path(log_dir) / filename, steps=args_cli.profile_env_steps)
     # write git state to logs
     runner.add_git_repo_to_log(__file__)
     # save resume path before creating a new log_dir
     if agent_cfg.resume:
         # get path to previous checkpoint
-        resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+        resume_path = (get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+                       if not runner.disable_logs else None)
+        if args_cli.distributed:
+            paths = [resume_path]
+            torch.distributed.broadcast_object_list(paths, src=0)
+            resume_path = paths[0]
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
         # load previously trained model
         runner.load(resume_path)
 
     # dump the configuration into log-directory
-    dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
-    dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
+    if not runner.disable_logs:
+        dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
+        dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
+        print(f'[INFO] {runner.gpu_world_size} GPU process(es), {env.num_envs} environments per process, '
+              f'{env.num_envs * runner.gpu_world_size} total environments')
     #dump_pickle(os.path.join(log_dir, "params", "env.pkl"), env_cfg)
     #dump_pickle(os.path.join(log_dir, "params", "agent.pkl"), agent_cfg)
 
@@ -353,7 +372,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
 
 if __name__ == "__main__":
-    # run the main function
-    main()
-    # close sim app
-    simulation_app.close()
+    try:
+        main()
+    finally:
+        if torch.distributed.is_initialized():
+            torch.distributed.destroy_process_group()
+        simulation_app.close()

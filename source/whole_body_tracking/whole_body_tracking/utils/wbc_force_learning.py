@@ -70,13 +70,29 @@ class ForceMetrics:
         else:
             self.totals[name] += value
 
-    def drain(self):
+    def drain(self, distributed=False, device=None):
         names = list(self.sums)
         totals = list(self.totals)
+        if distributed:
+            # A rank may have no finished episodes, or a different set of clips.
+            # Reduce sums/counts, not the already-divided per-rank means.
+            import torch.distributed as dist
+            keys = [None] * dist.get_world_size()
+            dist.all_gather_object(keys, (names, totals))
+            names = sorted({name for means, _ in keys for name in means})
+            totals = sorted({name for _, counts in keys for name in counts})
         if not names and not totals:
             return {}
-        packed = torch.stack([self.sums[n] for n in names] + [self.counts[n] for n in names]
-                             + [self.totals[n] for n in totals]).cpu().tolist()
+        if distributed:
+            zero = torch.zeros((), dtype=torch.float64, device=device)
+            packed = torch.stack([self.sums.get(n, zero) for n in names]
+                                 + [self.counts.get(n, zero) for n in names]
+                                 + [self.totals.get(n, zero) for n in totals])
+            dist.all_reduce(packed)
+        else:
+            packed = torch.stack([self.sums[n] for n in names] + [self.counts[n] for n in names]
+                                 + [self.totals[n] for n in totals])
+        packed = packed.cpu().tolist()
         size = len(names)
         result = {f'WBCForce/{n}': packed[i]/packed[size+i] for i, n in enumerate(names)
                   if packed[size+i] > 0}
