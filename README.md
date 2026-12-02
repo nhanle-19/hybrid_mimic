@@ -260,16 +260,28 @@ server and GPUs 0 and 1 are available:
 ```bash
 conda activate hybridmimic
 wandb login  # only needed if W&B is not already authenticated
-CUDA_VISIBLE_DEVICES=0,1 bash scripts/train_force_2gpu.sh
+CUDA_VISIBLE_DEVICES=0,1 python train.py --num_gpus 2 \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/hdm05_feet_only_v2/train \
+  --num_envs 4096 --max_iterations 30000 --headless \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_hdm05_2gpu --profile_env_steps 0 \
+  agent.resume=false
 ```
 
-The launcher selects `Tracking-WBC-FORCE-T1-v0` and
-`retargeted_motion/hdm05_feet_only_v2/train`, sets writable cache paths, and
-uses W&B project `hybrid_mimic`. It starts a fresh run with **4096 environments
-per GPU, 8192 total**, for 30000 PPO iterations. Trailing arguments override
-these defaults; for example, `--num_envs 64 --max_iterations 3` is a short
-integration check. The prepared dataset is ignored by Git and must already
-exist on the server.
+The root Python launcher starts one process per GPU, sets writable cache paths,
+and forwards the remaining arguments to `scripts/rsl_rl/train.py`. This command
+starts a fresh run with **4096 environments per GPU, 8192 total**, for 30000 PPO
+iterations, using W&B project `hybrid_mimic`. For a short integration check, use
+`--num_envs 64 --max_iterations 3`. The prepared dataset is ignored by Git and
+must already exist on the server. `scripts/train_force_2gpu.sh` remains a shortcut
+for the command above.
+
+PD gains are **learned by default**. Add `--freeze_pd` to hold the configured
+posture gains fixed (Kp=225, Kd=30 by default). This uses eight force-cap actions
+instead of ten actions, so start a fresh run when switching from learned PD;
+an existing ten-action checkpoint cannot resume into the eight-action policy.
+The fixed exploration standard deviation is separate from the PD gains.
 
 RSL-RL synchronizes policy gradients through NCCL. This repository additionally
 pools observation-normalizer statistics, rollout advantage normalization, and
