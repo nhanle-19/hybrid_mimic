@@ -1,4 +1,7 @@
 """Deterministic evaluation start without changing the baseline motion command."""
+import os
+import time
+
 from whole_body_tracking.tasks.tracking.mdp.commands import MotionCommand
 import torch
 
@@ -23,8 +26,14 @@ class WBCACCTrainingMotion(MotionCommand):
         # NPZ producers store fps as either a scalar or a one-element array.
         # item() accepts both without indexing a zero-dimensional array.
         fps = float(self.motion.fps.item())
+        clip_count = len(self.motion.clip_slices)
+        frame_count = sum(end-start for start, end in self.motion.clip_slices)
+        log_startup = os.environ.get('RANK', '0') == '0'
+        started = last_progress = time.perf_counter()
+        if log_startup:
+            print(f'[INFO] Preparing WBC references on CPU: {clip_count} clips, {frame_count:,} frames...', flush=True)
         reports = []
-        for start, end in self.motion.clip_slices:
+        for index, (start, end) in enumerate(self.motion.clip_slices, 1):
             values, report = prepare_wbc_reference(
                 self.motion.joint_pos[start:end].cpu().numpy(), self.motion._body_pos_w[start:end, root].cpu().numpy(),
                 self.motion._body_quat_w[start:end, root].cpu().numpy(), self.robot.joint_names, self.robot.body_names,
@@ -33,8 +42,15 @@ class WBCACCTrainingMotion(MotionCommand):
                 target = getattr(self.motion, '_'+name if name.startswith('body_') else name)
                 target[start:end].copy_(torch.as_tensor(value, device=target.device, dtype=target.dtype))
             reports.append(report)
+            now = time.perf_counter()
+            if log_startup and index < clip_count and now-last_progress >= 15.:
+                print(f'[INFO] WBC reference preparation: {index}/{clip_count} clips '
+                      f'({now-started:.1f}s elapsed)', flush=True)
+                last_progress = now
         self.reference_preparation = reports[0] if len(reports) == 1 else dict(zip(self.motion.clip_names, reports))
-        print(f'[INFO] WBC reference preparation: {self.reference_preparation}', flush=True)
+        if log_startup:
+            print(f'[INFO] WBC references ready: {clip_count} clips, {frame_count:,} frames '
+                  f'in {time.perf_counter()-started:.1f}s', flush=True)
 
 
 class WBCACCEvaluationMotion(WBCACCTrainingMotion):

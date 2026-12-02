@@ -28,8 +28,8 @@ parser.add_argument("--task", type=str, default="Tracking-WBC-FORCE-T1-v0",
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
 parser.add_argument(
-    "--profile_env_steps", type=int, default=24,
-    help="Time environment stages for N steps after 24 warmup and N baseline steps (default: 24); 0 disables it.",
+    "--profile_env_steps", type=int, default=0,
+    help="Time environment stages for N steps after 24 warmup and N baseline steps (default: 0, disabled).",
 )
 parser.add_argument(
     "--start_from_beginning_probability", type=float, default=None,

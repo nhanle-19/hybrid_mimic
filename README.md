@@ -265,7 +265,7 @@ CUDA_VISIBLE_DEVICES=0,1 python train.py --num_gpus 2 \
   --motion_dir retargeted_motion/hdm05_feet_only_v2/train \
   --num_envs 4096 --max_iterations 30000 --headless \
   --logger wandb --log_project_name hybrid_mimic \
-  --run_name force_hdm05_2gpu --profile_env_steps 0 \
+  --run_name force_hdm05_2gpu \
   agent.resume=false
 ```
 
@@ -276,6 +276,11 @@ iterations, using W&B project `hybrid_mimic`. For a short integration check, use
 `--num_envs 64 --max_iterations 3`. The prepared dataset is ignored by Git and
 must already exist on the server. `scripts/train_force_2gpu.sh` remains a shortcut
 for the command above.
+
+After simulation startup, each worker prepares the motion references on CPU.
+Rank 0 prints progress about every 15 seconds between clips and a completion
+summary, instead of dumping every clip's report and filename. Detailed reference
+preparation reports remain available to the evaluation exporters.
 
 PD gains are **learned by default**. Add `--freeze_pd` to hold the configured
 posture gains fixed (Kp=225, Kd=30 by default). This uses eight force-cap actions
@@ -987,12 +992,12 @@ For a short pipeline check, use
 Check that PPO iterations complete with finite losses and checkpoints are saved
 under `logs/rsl_rl/t1_flat/`.
 
-Training profiles rollout collection automatically at startup. After 24 warmup
-steps and 24 baseline steps, it measures
+Training stage profiling is disabled by default. Add `--profile_env_steps 24`
+to enable it. After 24 warmup steps and 24 baseline steps, it measures
 24 steps by stage, prints `[PROFILE]` timings, and saves `performance_profile.json`
 in the run directory. It then removes the instrumentation automatically.
-No extra argument is needed; use `--profile_env_steps 0` to disable profiling
-or a positive value to change the number of baseline and profiled steps.
+Use a different positive value to change the number of baseline and profiled
+steps, or `--profile_env_steps 0` to disable profiling explicitly.
 The report includes the actual GPU, motion count, physics settings, rendering
 flags, and loaded environment/motion source paths. Stage timing synchronizes
 CUDA and temporarily affects throughput; compare the uninstrumented baseline

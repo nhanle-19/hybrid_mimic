@@ -1,5 +1,6 @@
 """Sample clips equally, adapt phases within each clip, and preserve boundaries."""
 import math
+import os
 import torch
 from ..t1_wbc_acc.motion import WBCACCTrainingMotion
 
@@ -28,8 +29,8 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
             self.bin_count = offset
             self.bin_failed_count = torch.zeros(offset, device=self.device)
             self._current_bin_failed = torch.zeros_like(self.bin_failed_count)
-            print('[INFO] Equal-probability motion library: '+', '.join(
-                f'{name} ({end-start} frames)' for name, (start, end) in zip(self.motion.clip_names, self.motion.clip_slices)), flush=True)
+            if os.environ.get('RANK', '0') == '0':
+                print(f'[INFO] Equal-probability motion sampling: {self.motion.num_clips} clips', flush=True)
 
     def _adaptive_sampling(self, env_ids):
         if self.motion.num_clips == 1:
