@@ -43,13 +43,13 @@ class WBCForceRewardsCfg:
     # Small quadratic preference for nominal PD: at the default +/-50% bounds,
     # this costs at most 0.5% of each surviving frame's completion credit.
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=-.02)
-    # Split the former tracking penalty budget between geometry and balance.
-    # Bound each sole corner / COM component separately, then average.
-    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.25,
-                                      params={'error_scale': .05, 'penalty_type': 'exponential'})
+    # Huber position costs retain sensitivity beyond the 5 cm transition.
+    # Calibrated position weights preserve the separate velocity contributions.
+    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.12,
+                                      params={'error_scale': .05})
     com_tracking = RewardTermCfg(func=COMTrackingPenalty, weight=-.25,
         params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
-                'penalty_type': 'exponential', 'position_weight': 1.})
+                'position_weight': .33})
 
 
 def configure_wbc_force(cfg):

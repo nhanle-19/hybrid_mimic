@@ -1,14 +1,34 @@
-"""Optional Huber position rewards preserve geometry and other reward terms."""
+"""Huber-only position rewards preserve geometry and other reward terms."""
 from types import SimpleNamespace as NS
 
 import pytest
 import torch
 
-from test_wbc_force2_rewards import make_env, rewards, force_rewards
+from test_wbc_force2_rewards import make_env, rewards, force_rewards, reward_config
+
+
+@pytest.mark.parametrize('name,expected', [
+    ('sole_point_tracking', [-.18, -.42]),
+    ('com_tracking', [-.04125, -.09625]),
+])
+def test_default_training_position_cost_keeps_distinguishing_large_errors(rewards, reward_config, name, expected):
+    env = make_env(steps=(0, 0))
+    cfg = getattr(reward_config, name)
+    term = cfg.func(cfg, env)
+    term.command.robot.data.body_com_pos_w[..., 0] += torch.tensor([.1, .2], dtype=torch.float64)[:, None]
+    # Exercise the configured defaults as RewardManager does, including kwargs.
+    weighted = term(env, **cfg.params)/term.scale*cfg.weight
+    torch.testing.assert_close(weighted, torch.tensor(expected, dtype=torch.float64))
+    assert weighted[1] < weighted[0]
+    logs = rewards._metrics(env).drain()
+    metric = 'sole_point' if name == 'sole_point_tracking' else 'com_position'
+    assert logs[f'WBCForce/Tracking/{metric}_saturated_percent'] == 0.
+    assert logs[f'WBCForce/Tracking/{metric}_beyond_exponential_range_percent'] == 50.
+    assert logs[f'WBCForce/Tracking/{metric}_huber_linear_percent'] == 100.
 
 
 def huber_cfg(**params):
-    return NS(params={'error_scale': .05, 'penalty_type': 'huber', **params}, weight=-.12)
+    return NS(params={'error_scale': .05, **params}, weight=-.12)
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
@@ -73,9 +93,9 @@ def test_huber_zero_and_transition_have_finite_derivatives(rewards):
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
-@pytest.mark.parametrize('penalty_type', ['unknown', '', None])
-def test_huber_rejects_invalid_penalty_type(rewards, name, penalty_type):
-    with pytest.raises(ValueError, match='penalty_type'):
+@pytest.mark.parametrize('penalty_type', ['exponential', 'huber', 'unknown', '', None])
+def test_huber_rejects_obsolete_mode_overrides(rewards, name, penalty_type):
+    with pytest.raises(ValueError, match='always uses Huber.*penalty_type'):
         getattr(rewards, name)(huber_cfg(penalty_type=penalty_type), make_env())
 
 

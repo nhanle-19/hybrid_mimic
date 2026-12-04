@@ -296,6 +296,13 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     if motion_path.is_dir() and not getattr(env_cfg.commands.motion.class_type, 'supports_motion_library', False):
         raise ValueError(f'--motion_dir is not supported by {args_cli.task}')
 
+    if hasattr(env_cfg.actions, 'wbc_force'):
+        for name in ('sole_point_tracking', 'com_tracking'):
+            term = getattr(env_cfg.rewards, name, None)
+            if term is not None:
+                print(f'[FORCE rewards] {name}: position_loss={term.func.position_loss}, '
+                      f'weight={term.weight}, params={term.params}', flush=True)
+
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
     log_root_path = os.path.abspath(log_root_path)

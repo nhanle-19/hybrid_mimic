@@ -358,20 +358,19 @@ class TrackingGainDeviationPenalty(_MotionScaledTerm):
 
 
 class _PositionTrackingPenalty(_MotionScaledTerm):
-    """Shared position scale and selectable exponential or normalized Huber cost."""
+    """Shared normalized Huber position cost, quadratic then unbounded linear."""
+    position_loss = 'huber'
+
     def __init__(self, cfg, env):
+        if 'penalty_type' in cfg.params:
+            raise ValueError('FORCE position tracking always uses Huber; remove the obsolete penalty_type option')
         super().__init__(cfg, env)
         self.error_scale = cfg.params.get('error_scale', .05)
         if not math.isfinite(self.error_scale) or self.error_scale <= 0:
             raise ValueError('Position tracking error_scale must be finite and positive (meters)')
-        self.penalty_type = cfg.params.get('penalty_type', 'exponential')
-        if self.penalty_type not in ('exponential', 'huber'):
-            raise ValueError('Position tracking penalty_type must be exponential or huber')
 
     def position_penalty(self, squared_error):
         normalized = squared_error/self.error_scale**2
-        if self.penalty_type == 'exponential':
-            return -torch.expm1(-normalized)
         # Clamp the unused square-root branch to keep its derivative finite at zero.
         return torch.where(normalized <= 1., .5*normalized, normalized.clamp_min(1.).sqrt()-.5)
 
@@ -381,7 +380,7 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
 
     Center actual and reference points on their respective COMs, keeping world
     axes and the same nominal mass weighting as COMTrackingPenalty. Apply the
-    selected cost to each corner's XYZ error, then average. Rotations contribute
+    Huber cost to each corner's XYZ error, then average. Rotations contribute
     through the rotated corner locations. Caps and measured contact forces never
     gate this reward. Sole-point tracking metrics use these COM-relative errors.
     """
@@ -390,7 +389,7 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
         self.body_ids, self.mass_weights, self.reference_com, self.points, self.reference_points = (
             _reference_tracking_geometry(env, self.command))
 
-    def __call__(self, env, command_name='motion', error_scale=.05, penalty_type='exponential'):
+    def __call__(self, env, command_name='motion', error_scale=.05):
         # Rewards run after physics, before command advancement and reset.
         _, actual_points = _actual_tracking_geometry(env, self.command, self.body_ids, self.mass_weights, self.points)
         squared_error = (actual_points-self.reference_points[self.command.time_steps]).square().sum(-1)
@@ -401,11 +400,10 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
         metrics.mean('Tracking/sole_point_position_sum_squared_m2', squared_error.sum((1, 2)))
         metrics.mean('Tracking/sole_point_position_rmse_m', squared_error.mean((1, 2)).sqrt())
         large_error = squared_error >= -math.log(.01)*self.error_scale**2
-        saturated = large_error if self.penalty_type == 'exponential' else torch.zeros_like(large_error)
-        metrics.mean('Tracking/sole_point_saturated_percent', 100.*saturated)
+        # Retain historical diagnostics for run comparisons; Huber has no ceiling.
+        metrics.mean('Tracking/sole_point_saturated_percent', torch.zeros_like(squared_error))
         metrics.mean('Tracking/sole_point_beyond_exponential_range_percent', 100.*large_error)
-        if self.penalty_type == 'huber':
-            metrics.mean('Tracking/sole_point_huber_linear_percent', 100.*(squared_error > self.error_scale**2))
+        metrics.mean('Tracking/sole_point_huber_linear_percent', 100.*(squared_error > self.error_scale**2))
         metrics.mean('Reward/sole_point_tracking_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 
@@ -467,7 +465,7 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
     Both states use world axes and the controller's fixed inertial model. The
     reference uses NPZ poses and velocities directly, without differentiation.
     Actual values use post-physics simulator data, not the earlier QP snapshot.
-    Position can use exponential or Huber cost, with its own relative weight.
+    Position uses Huber cost, with its own relative weight.
     Linear and angular velocity retain separate exponential costs. Divide the
     weighted sum by three so position tuning does not rescale velocity terms.
     """
@@ -519,7 +517,7 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
 
     def __call__(self, env, command_name='motion', error_scale=.05,
                  velocity_error_scale=.2, angular_velocity_error_scale=.5,
-                 penalty_type='exponential', position_weight=1.):
+                 position_weight=1.):
         data = self.command.robot.data
         body_com = data.body_com_pos_w-env.scene.env_origins[:, None]
         rotation = rotation_xyzw(data.body_link_quat_w[..., [1, 2, 3, 0]])
@@ -542,11 +540,10 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
             metrics.mean(f'Tracking/com_{name}_penalty', component_penalty[:, i])
         metrics.mean('Tracking/com_position_weighted_penalty', self.position_weight*component_penalty[:, 0])
         large_error = position_error >= -math.log(.01)*self.error_scale**2
-        saturated = large_error if self.penalty_type == 'exponential' else torch.zeros_like(large_error)
-        metrics.mean('Tracking/com_position_saturated_percent', 100.*saturated)
+        # Retain historical diagnostics for run comparisons; Huber has no ceiling.
+        metrics.mean('Tracking/com_position_saturated_percent', torch.zeros_like(position_error))
         metrics.mean('Tracking/com_position_beyond_exponential_range_percent', 100.*large_error)
-        if self.penalty_type == 'huber':
-            metrics.mean('Tracking/com_position_huber_linear_percent', 100.*(position_error > self.error_scale**2))
+        metrics.mean('Tracking/com_position_huber_linear_percent', 100.*(position_error > self.error_scale**2))
         metrics.mean('Reward/com_tracking_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 

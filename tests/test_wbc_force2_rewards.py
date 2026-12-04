@@ -379,18 +379,18 @@ def test_sole_tracking_centers_on_mass_weighted_com_from_current_simulator_state
     data.body_com_pos_w[0, 1, 0] += .07  # Trunk: 4/7 mass, COM shifts .04 m.
     data.body_com_pos_w[1, 2, 0] += .07  # Left foot: 1/7 mass, COM shifts .01 m.
     error = torch.tensor([.04, .01], dtype=torch.float64)
-    expected = -torch.expm1(-error.square()/.05**2)
+    expected = .5*error.square()/.05**2
     torch.testing.assert_close(term(env)/term.scale, expected)
 
 
-def test_sole_tracking_bounds_each_corner_then_averages_without_cap_or_contact_gating(rewards):
+def test_sole_tracking_averages_each_corner_cost_without_cap_or_contact_gating(rewards):
     env = make_env()
     term = rewards.SolePointTrackingPenalty(term_cfg(), env)
     data = term.command.robot.data
     data.body_link_pos_w[0, 2, 0] += .01  # Left only: four corner errors.
     data.body_link_pos_w[1, [0, 2], 0] += .01  # Both feet: eight corner errors.
     summed = torch.tensor([4., 8.], dtype=torch.float64)*.01**2
-    expected = torch.tensor([.5, 1.], dtype=torch.float64)*(-torch.expm1(torch.tensor(-.01**2/.05**2)))
+    expected = torch.tensor([.5, 1.], dtype=torch.float64)*(.5*.01**2/.05**2)
     torch.testing.assert_close(term(env)/term.scale, expected, atol=1e-9, rtol=1e-6)
     env.action_manager.action.fill_(-100.)
     torch.testing.assert_close(term(env)/term.scale, expected)
@@ -407,19 +407,18 @@ def test_sole_rotation_is_penalized_even_with_unchanged_link_origin(rewards):
     term.command.robot.data.body_link_quat_w[:, 2] = torch.tensor([0., 0., 0., 1.])  # Left yaw pi.
     points = rewards.sole_vertices(dtype=torch.float64)[0]
     corner_squared = 4*points[:, :2].square().sum(-1)
-    expected = -torch.expm1(-corner_squared/.5**2).sum()/8
+    expected = (.5*corner_squared/.5**2).sum()/8
     torch.testing.assert_close(term(env)/term.scale, expected[None])
 
 
-def test_one_bad_foot_does_not_saturate_the_other_foot_tracking(rewards):
+def test_large_error_on_one_foot_preserves_the_other_foot_tracking_cost(rewards):
     env = make_env(steps=(0,))
     term = rewards.SolePointTrackingPenalty(term_cfg(), env)
     data = term.command.robot.data
-    data.body_link_pos_w[:, 2, 0] += 10.  # All four left costs saturate.
-    torch.testing.assert_close(term(env)/term.scale, torch.tensor([.5], dtype=torch.float64))
+    data.body_link_pos_w[:, 2, 0] += 10.  # Four left corners in the Huber linear tail.
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([99.75], dtype=torch.float64))
     data.body_link_pos_w[:, 0, 0] += .05
-    expected = .5+.5*(1.-torch.exp(torch.tensor(-1., dtype=torch.float64)))
-    torch.testing.assert_close(term(env)/term.scale, expected[None])
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([100.], dtype=torch.float64))
 
 
 def test_com_uses_all_link_masses_local_offsets_and_current_simulator_state(rewards):
@@ -433,7 +432,7 @@ def test_com_uses_all_link_masses_local_offsets_and_current_simulator_state(rewa
     data.body_com_pos_w[0, 1, 0] += .07  # 4/7 mass: whole-body COM moves .04 m.
     data.body_com_pos_w[1, 2, 0] += .07  # 1/7 mass: whole-body COM moves .01 m.
     error = torch.tensor([.04, .01], dtype=torch.float64)
-    torch.testing.assert_close(term(env)/term.scale, -torch.expm1(-error.square()/.05**2)/3)
+    torch.testing.assert_close(term(env)/term.scale, .5*error.square()/.05**2/3)
     logs = rewards._metrics(env).drain()
     assert logs['WBCForce/Tracking/com_position_error_m'] == pytest.approx(.025)
 
@@ -454,11 +453,12 @@ def test_com_penalizes_linear_and_angular_velocity_with_zero_position_error(rewa
     assert logs['WBCForce/Tracking/com_position_error_m'] == pytest.approx(0., abs=1e-14)
     assert logs['WBCForce/Tracking/com_linear_velocity_error_m_s'] == pytest.approx(.1)
     assert logs['WBCForce/Tracking/com_angular_velocity_error_rad_s'] == pytest.approx(.25)
-    # Each component at its own scale has cost 1-exp(-1), then they average.
+    # At each component's scale, position costs 0.5 and velocities cost 1-exp(-1).
     data.body_link_ang_vel_w[0] = omega
     data.body_com_lin_vel_w[0] += torch.cross(omega.expand_as(offset[0]), offset[0], dim=-1)
     data.body_com_pos_w[0, :, 0] += .05
-    torch.testing.assert_close(term(env)[0]/term.scale[0], -torch.expm1(torch.tensor(-1., dtype=torch.float64)))
+    expected_all = (.5-2*torch.expm1(torch.tensor(-1., dtype=torch.float64)))/3
+    torch.testing.assert_close(term(env)[0]/term.scale[0], expected_all)
 
 
 def test_large_com_position_error_does_not_mask_velocity_improvement(rewards):
@@ -466,9 +466,9 @@ def test_large_com_position_error_does_not_mask_velocity_improvement(rewards):
     term = rewards.COMTrackingPenalty(term_cfg(), env)
     data = term.command.robot.data
     data.body_com_pos_w[:, :, 0] += 10.
-    torch.testing.assert_close(term(env)/term.scale, torch.tensor([1/3], dtype=torch.float64))
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([199.5/3], dtype=torch.float64))
     data.body_com_lin_vel_w[:, :, 0] = .2
-    expected = (2.-torch.exp(torch.tensor(-1., dtype=torch.float64)))/3
+    expected = (199.5-torch.expm1(torch.tensor(-1., dtype=torch.float64)))/3
     torch.testing.assert_close(term(env)/term.scale, expected[None])
 
 
@@ -510,22 +510,26 @@ def test_com_rejects_invalid_velocity_scales(rewards, field, scale):
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
 @pytest.mark.parametrize('frames,dt', [(1, .02), (10, .02), (261, .02), (100, .01)])
-def test_tracking_clip_cost_preserves_normalization_and_bounds(rewards, name, frames, dt):
+def test_tracking_clip_cost_preserves_normalization_without_position_ceiling(rewards, name, frames, dt):
     env = make_env(frames=frames, dt=dt)
     term = getattr(rewards, name)(term_cfg(), env)
     data = term.command.robot.data
     # A COM displacement with fixed sole poses exercises both tracking terms.
-    data.body_com_pos_w += torch.tensor([.03, .04, 0.])
+    data.body_com_pos_w += torch.tensor([.03, .04, 0.], dtype=torch.float64)
     divisor = 1. if name == 'SolePointTrackingPenalty' else 3.
-    expected = -25*(1.-torch.exp(torch.tensor(-1., dtype=torch.float64)))/divisor
+    expected = torch.tensor(-25*.5/divisor, dtype=torch.float64)
     # Shared per-clip scaling is float32, including when geometry is float64.
     torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames, expected.expand(2), atol=4e-6, rtol=1e-7)
     data.body_com_pos_w += 100.
     data.body_com_lin_vel_w += 1000.
     data.body_link_ang_vel_w += 1000.
     env.termination_manager.terminated[:] = True
+    position_cost = torch.tensor([100.03, 100.04, 100.], dtype=torch.float64).norm()/.05-.5
+    velocity_cost = 0. if name == 'SolePointTrackingPenalty' else 2.
+    expected_large = -25*(position_cost+velocity_cost)/divisor
+    # Unbounded costs amplify the float32 per-clip scale's rounding error.
     torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames,
-                               torch.full((2,), -25., dtype=torch.float64), atol=4e-6, rtol=1e-7)
+                               expected_large.expand(2), atol=4e-6, rtol=3e-7)
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
@@ -561,12 +565,12 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert not hasattr(config, 'joint_tracking') and not hasattr(rewards, 'JointTrackingPenalty')
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
-    assert config.sole_point_tracking.weight == -.25
-    assert config.sole_point_tracking.params == {'error_scale': .05, 'penalty_type': 'exponential'}
+    assert config.sole_point_tracking.weight == -.12
+    assert config.sole_point_tracking.params == {'error_scale': .05}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
         'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
-        'penalty_type': 'exponential', 'position_weight': 1.}
+        'position_weight': .33}
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}

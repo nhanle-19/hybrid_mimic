@@ -660,55 +660,52 @@ formula checks alone do not establish better tracking or contact selection.
 
 The sole-point position cost compares each actual corner relative to the
 actual whole-body COM against its reference corner relative to the reference
-COM, with both expressed in world axes. Apply the exponential to each corner's
-squared XYZ error separately, then average over the eight corners:
+COM, with both expressed in world axes. FORCE uses a normalized Huber
+cost for each corner's XYZ distance, then averages over the eight corners:
 
 ```text
-L_sole = mean_i(1 - exp(-||p_i - p_ref_i||^2 / 0.05^2))
+H(r) = 0.5*r^2 if r <= 1, otherwise r - 0.5
+L_sole = mean_i(H(||p_i - p_ref_i|| / 0.05))
 ```
 
-Its weight remains **-0.25**. Each corner has a 5 cm scale; errors from other
-corners do not enter its exponential. Logged position RMS and summed squared
-errors keep their existing meaning; `Tracking/sole_point_saturated_percent`
-reports the fraction of corners whose individual cost is at least 0.99.
+Its weight is **-0.12**. Each corner has a 5 cm transition; larger errors retain
+a linear cost. Logged position RMS and summed squared errors keep their
+existing meaning.
 
 The COM cost tracks world-space position, linear velocity and equivalent locked
-angular velocity. Normalize each squared error by its existing scale, apply
-three separate exponentials, then average:
+angular velocity. Position uses Huber with relative weight **0.33**; linear
+and angular velocity retain their exponential costs:
 
 ```text
-E_p = ||com - com_ref||^2 / 0.05^2
+r_p = ||com - com_ref|| / 0.05
 E_v = ||velocity - velocity_ref||^2 / 0.2^2
 E_omega = ||angular_velocity - angular_velocity_ref||^2 / 0.5^2
-L_COM = ((1 - exp(-E_p)) + (1 - exp(-E_v)) + (1 - exp(-E_omega))) / 3
+L_COM = (0.33*H(r_p) + (1 - exp(-E_v)) + (1 - exp(-E_omega))) / 3
 ```
 
-Its weight remains **-0.25**. One saturated component contributes at most one
-third of this cost, preserving sensitivity to the other components. The
+Its global weight remains **-0.25**, preserving the velocity contributions. The
 `Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
 the three unweighted component costs separately.
-
-An optional Huber position experiment is available with
-`bash scripts/train_force_huber_test.sh` after activating `hybridmimic` and
-authenticating W&B. It fine-tunes the audited December 4 checkpoint for 200
-updates with 512 environments on `training_cap5`, using W&B project
-`hybrid_mimic`. The launcher selects Huber only for sole and COM position,
-retains the 5 cm scales, sets the sole weight to **-0.12**, and multiplies the
-COM position component by **0.33** before dividing the component sum by three.
-The COM global weight stays -0.25, preserving its velocity contributions.
-Other reward settings use the current defaults, including the revised contact
-and smoothing weights. Trailing arguments can override the experiment settings.
 
 These weights approximately match the existing position-cost means on the five
 saved rollouts. This calibration does not establish improved learned behavior;
 near-zero curvature falls to 24% for sole position and 16.5% for COM position.
-The default `penalty_type` remains `exponential`; `huber` is opt-in through each
-position reward's params. Huber has no saturation ceiling, so its saturation
-metric reports zero. The additional `*_beyond_exponential_range_percent`
+Both position terms are Huber-only: there is no exponential implementation,
+fallback, or loss-mode selector. Normal single- and multi-GPU FORCE launchers
+use Huber without an extra flag or special script. Remove obsolete
+`penalty_type` overrides from launch commands or copied configurations; they
+are rejected. Startup prints `position_loss=huber`, weights and params for
+both terms, and the effective configuration is saved in `params/env.yaml`.
+Editing the code does not alter an already running process. Resuming a
+checkpoint uses the new launch's reward configuration.
+
+Huber has no saturation ceiling, so its saturation metric reports zero.
+The `*_beyond_exponential_range_percent`
 metrics retain the large-error diagnostic, and `*_huber_linear_percent` reports
-the fraction above the Huber transition. The first experiment still needs a
-working GPU and a trained-checkpoint evaluation; the local CUDA preflight failed
-with an NVIDIA kernel-driver / library version mismatch.
+the fraction above the Huber transition. These historical diagnostic names
+do not select a different loss. CPU tests cover both reward terms, configured
+weights, and the unbounded cost beyond the transition; improved trained
+behavior still requires a new training run.
 
 `grounded_corner_velocity` tracks each reference-grounded corner's world XY
 velocity relative to the stationary ground, with weight **-0.08** and default
