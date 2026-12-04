@@ -221,7 +221,7 @@ def test_swing_previous_squared_penalty_can_be_selected_for_comparison(rewards, 
     torch.testing.assert_close(old(env)/old.scale, torch.tensor([.0256], dtype=torch.float64))
     # Clip-normalized cost for one foot held at .08 throughout reference swing.
     torch.testing.assert_close(old(env)*env.step_dt*old.cfg.weight, torch.tensor([-.32], dtype=torch.float64))
-    torch.testing.assert_close(new(env)*env.step_dt*new.cfg.weight, torch.tensor([-15.5], dtype=torch.float64))
+    torch.testing.assert_close(new(env)*env.step_dt*new.cfg.weight, torch.tensor([-31.], dtype=torch.float64))
 
 
 @pytest.mark.parametrize('field,value', [('capacity_exponent', 0.), ('capacity_exponent', -.1),
@@ -562,18 +562,19 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
     assert config.sole_point_tracking.weight == -.25
-    assert config.sole_point_tracking.params == {'error_scale': .05}
+    assert config.sole_point_tracking.params == {'error_scale': .05, 'penalty_type': 'exponential'}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
-        'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5}
+        'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
+        'penalty_type': 'exponential', 'position_weight': 1.}
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
-    assert config.swing_force.weight == -.125
+    assert config.swing_force.weight == -.25
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
-    assert config.action_change.weight == -.6
-    assert config.false_zero.weight == -.1
+    assert config.action_change.weight == -.3
+    assert config.false_zero.weight == -.2
     assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')
     assert not hasattr(config, 'force_excess')
     assert config.grounded_corner_velocity.func is rewards.GroundedCornerVelocityPenalty

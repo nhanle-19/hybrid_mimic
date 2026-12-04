@@ -27,14 +27,15 @@ class WBCForceRewardsCfg:
     motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1., params={
         'success_fraction': .9, 'lift_clearance': .005, 'lift_force_max': 5.,
         'com_error_max': .05, 'sole_error_max': .05})
-    # Stronger small-cap cost plus an exact-zero incentive during full swing.
-    # The blend preserves the previous maximum cost per corner.
-    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.125,
+    # Double the reference-swing cost, including the exact-zero incentive.
+    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.25,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
-    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.6)
-    # Sum over eight corners, retaining the existing false-zero cost.
-    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.1,
+    # Allow faster cap adjustment while squared changes discourage large jumps.
+    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
+    # Double the zero-cap cost during reference contact, summed over corners.
+    # Reference swing has no false-zero cost even if the actual foot is loaded.
+    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.2,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.
     grounded_corner_velocity = RewardTermCfg(func=GroundedCornerVelocityPenalty, weight=-.08,
@@ -44,9 +45,11 @@ class WBCForceRewardsCfg:
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=-.02)
     # Split the former tracking penalty budget between geometry and balance.
     # Bound each sole corner / COM component separately, then average.
-    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.25, params={'error_scale': .05})
+    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.25,
+                                      params={'error_scale': .05, 'penalty_type': 'exponential'})
     com_tracking = RewardTermCfg(func=COMTrackingPenalty, weight=-.25,
-                                params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5})
+        params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
+                'penalty_type': 'exponential', 'position_weight': 1.})
 
 
 def configure_wbc_force(cfg):

@@ -616,7 +616,10 @@ L_swing = sum_i(0.75 * s_i * c_i + 0.25 * full_swing_i * (c_i > 0))
 full_swing_i = (reference_corner_clearance_i >= 0.005 m)
 ```
 
-Its weight remains **-0.125**, and its maximum cost per corner is unchanged.
+Its weight is **-0.25**, doubled from -0.125. The reference-contact false-zero
+weight is **-0.2**, doubled from -0.1. Both costs still sum over eight corners.
+For one foot throughout a full clip, four maximum caps during reference swing
+cost 100 points; four zero caps during reference contact cost 80 points.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
 when a corner reaches exactly zero and can no longer supply QP force. It applies
@@ -625,6 +628,19 @@ height. The 1–5 mm reference clearance transition and optional unloading lead-
 use only the gradual capacity term; lead-in remains disabled by default.
 Stance corners have no swing cost. This changes reward supervision, not the
 policy action mapping or QP contact masks.
+
+Both contact penalties use reference clearance. During full reference swing,
+`false_zero` is zero even when the actual foot remains loaded, while the swing
+term encourages zero capacity. Stronger weights test reference-contact timing
+incentives; they do not directly penalize measured load with zero capacity.
+The stronger defaults require training or fine-tuning to affect a policy;
+improved physical unloading and tracking have not yet been demonstrated.
+
+The cap-change penalty weight is **-0.3**, reduced from -0.6 to allow faster
+adjustments. It still uses the mean squared change in decoded corner caps:
+a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
+The first action after reset is exempt. This discourages abrupt cap changes
+without imposing a hard rate limit; learned smoothness requires rollout checks.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
 intentional 0.25 jump at zero. The existing action mapping gives zero a finite
@@ -671,6 +687,28 @@ Its weight remains **-0.25**. One saturated component contributes at most one
 third of this cost, preserving sensitivity to the other components. The
 `Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
 the three unweighted component costs separately.
+
+An optional Huber position experiment is available with
+`bash scripts/train_force_huber_test.sh` after activating `hybridmimic` and
+authenticating W&B. It fine-tunes the audited December 4 checkpoint for 200
+updates with 512 environments on `training_cap5`, using W&B project
+`hybrid_mimic`. The launcher selects Huber only for sole and COM position,
+retains the 5 cm scales, sets the sole weight to **-0.12**, and multiplies the
+COM position component by **0.33** before dividing the component sum by three.
+The COM global weight stays -0.25, preserving its velocity contributions.
+Other reward settings use the current defaults, including the revised contact
+and smoothing weights. Trailing arguments can override the experiment settings.
+
+These weights approximately match the existing position-cost means on the five
+saved rollouts. This calibration does not establish improved learned behavior;
+near-zero curvature falls to 24% for sole position and 16.5% for COM position.
+The default `penalty_type` remains `exponential`; `huber` is opt-in through each
+position reward's params. Huber has no saturation ceiling, so its saturation
+metric reports zero. The additional `*_beyond_exponential_range_percent`
+metrics retain the large-error diagnostic, and `*_huber_linear_percent` reports
+the fraction above the Huber transition. The first experiment still needs a
+working GPU and a trained-checkpoint evaluation; the local CUDA preflight failed
+with an NVIDIA kernel-driver / library version mismatch.
 
 `grounded_corner_velocity` tracks each reference-grounded corner's world XY
 velocity relative to the stationary ground, with weight **-0.08** and default
