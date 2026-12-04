@@ -1,0 +1,82 @@
+{
+  "library_id": "force_cap5_v1",
+  "purpose": "Small training and diagnostic set for the revised FORCE rewards without a gap/requested-force/excess-capacity penalty.",
+  "source_dataset": "hdm05_feet_only_v2",
+  "source_split": "train",
+  "source_build_signature": "619eb12bcb59a20ff33ec1786fc1dbe65fba8838f7040453aac6278cb661c98f",
+  "selection": "Four moving recordings and one quiet support control; full recordings, unchanged arrays and timing.",
+  "sampling": "Each clip is sampled with equal probability; adaptive sampling operates within each clip.",
+  "comparison": "Compare stance and swing cap fractions separately, including the fraction of corner samples at or above 0.95. Report completion and tracking error alongside caps. Low caps alone are not success; this subset does not measure held-out generalization.",
+  "links": "Relative symlinks require the original hdm05_feet_only_v2/train dataset beside this folder.",
+  "total_frames": 6879,
+  "total_duration_s": 137.57999999999998,
+  "motions": [
+    {
+      "file": "HDM_dg_01-03_01_120_stageii.npz",
+      "label": "Walking/running paths",
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_01-03_01_120_stageii.npz",
+      "sha256": "63f2d70a9ea85dce73a0edb7775970a00cd9e9b9ddfeb3e65d3ac7c0368632c0",
+      "frames": 1457,
+      "fps": 50.0,
+      "duration_s": 29.14,
+      "split": "train",
+      "selection_reason": "Repeated support exchange during forward motion; existing local tracking diagnostic available.",
+      "quality_flags": [],
+      "reference_trunk_xy_path_m": 15.741608022470757
+    },
+    {
+      "file": "HDM_dg_01-02_01_120_stageii.npz",
+      "label": "Stepping/running in place",
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_01-02_01_120_stageii.npz",
+      "sha256": "96d160bf85338878b4ac31162ff976e9f7159832c7d58656c571406c42bc00a8",
+      "frames": 1465,
+      "fps": 50.0,
+      "duration_s": 29.3,
+      "split": "train",
+      "selection_reason": "Repeated unloading and landing with less global travel.",
+      "quality_flags": [
+        "floor_correction_over_10cm"
+      ],
+      "reference_trunk_xy_path_m": 4.970638719891908
+    },
+    {
+      "file": "HDM_dg_02-02_02_120_stageii.npz",
+      "label": "Walking and shelf reaching",
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_02-02_02_120_stageii.npz",
+      "sha256": "140133cdfca67f5c1c4a3bd7874efe8afcc207cbb817d81bd42ea00208535db8",
+      "frames": 1749,
+      "fps": 50.0,
+      "duration_s": 34.98,
+      "split": "train",
+      "selection_reason": "Transition between moving support and quieter stance while the upper body moves.",
+      "quality_flags": [],
+      "reference_trunk_xy_path_m": 7.977365960578139
+    },
+    {
+      "file": "HDM_dg_03-11_01_120_stageii.npz",
+      "label": "Badminton",
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_03-11_01_120_stageii.npz",
+      "sha256": "e6874ab3550bffc8c05f7b5e68efed4ac34e8a84cc863e39865d5d2ea47a870c",
+      "frames": 1321,
+      "fps": 50.0,
+      "duration_s": 26.42,
+      "split": "train",
+      "selection_reason": "Varied body movement and support loading during a moving task.",
+      "quality_flags": [],
+      "reference_trunk_xy_path_m": 5.567365975919592
+    },
+    {
+      "file": "HDM_dg_08-01_01_120_stageii.npz",
+      "label": "Standing, opening bottle and drinking",
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_08-01_01_120_stageii.npz",
+      "sha256": "1b05e4c8b20d8e9bddf6558c5ff25d0966a50a994fc5b20353292e6526d29303",
+      "frames": 887,
+      "fps": 50.0,
+      "duration_s": 17.74,
+      "split": "train",
+      "selection_reason": "Quiet support control: reveals high stance caps when swing penalties have little influence.",
+      "quality_flags": [],
+      "reference_trunk_xy_path_m": 0.6738167188151616
+    }
+  ]
+}

@@ -39,6 +39,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--skip_existing', action='store_true')
+    parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none')
     parser.add_argument('--posture_kp', type=float, help='Evaluation-only posture position gain.')
     parser.add_argument('--posture_kd', type=float, help='Evaluation-only posture velocity gain.')
     parser.add_argument('--manual_labels_root', type=Path, help='Replay <root>/<motion>/annotations.npz instead of the policy.')
@@ -69,6 +70,8 @@ def main():
                '--task', args.task,
                '--checkpoint', str(checkpoint), '--motion_file', str(path),
                '--output', str(output), '--device', args.device, '--headless']
+        if args.state_noise != 'none':
+            cmd.extend(['--state_noise', args.state_noise])
         for flag in ('posture_kp', 'posture_kd'):
             if getattr(args, flag) is not None:
                 cmd.extend(['--'+flag, str(getattr(args, flag))])
@@ -88,6 +91,8 @@ def main():
                 raise ValueError('Existing results belong to a different checkpoint or reference')
             if meta.get('controller_overrides', {}) != overrides:
                 raise ValueError('Existing results use different controller overrides')
+            if meta.get('state_noise_mode', 'none') != args.state_noise:
+                raise ValueError('Existing results use different state noise')
             if meta.get('manual_labels_sha256') != manual_hash:
                 raise ValueError('Existing results use a different policy or manual label schedule')
             if meta.get('qp_contact_model') != 'sole_corners':
@@ -108,6 +113,7 @@ def main():
         runs.append(entry)
         (args.output/'suite.json').write_text(json.dumps(dict(task=args.task, checkpoint=str(checkpoint),
             checkpoint_sha256=checkpoint_hash, controller_overrides=overrides,
+            state_noise_mode=args.state_noise,
             policy_source='manual_labels' if args.manual_labels_root else 'learned_policy',
             qp_contact_model='sole_corners',
             force_cap_scope='per_sole_vertex',

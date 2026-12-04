@@ -40,6 +40,15 @@ def test_registered_sample_check_rejects_unexpected_model_changes(bad):
         dr.require_match(actual, expected, 'mass')
 
 
+def test_inertial_randomization_accepts_baseline_com_bounds_per_axis():
+    mass, inertia, com = torch.ones(1024, 3), torch.ones(1024, 3, 9), torch.zeros(1024, 3, 7)
+    _, _, shifted, _, _ = dr.perturb_inertials(mass, inertia, com, 1, (.97, 1.03), (.95, 1.05), (.025, .05, .05))
+    maxima = shifted[:, 1, :3].abs().max(0).values
+    bounds = torch.tensor([.025, .05, .05])
+    assert ((maxima <= bounds) & (maxima >= bounds*.9)).all()
+    assert not shifted[:, [0, 2]].any()
+
+
 def test_observation_noise_preserves_orientation_and_field_units_without_mutation():
     cfg = SimpleNamespace(joint_position=.005, joint_velocity=.05, root_position=.002,
                           orientation=.005, linear_velocity=.02, angular_velocity=.02)

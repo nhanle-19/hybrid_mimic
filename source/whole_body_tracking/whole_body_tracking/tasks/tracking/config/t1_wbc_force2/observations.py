@@ -2,6 +2,11 @@
 import torch
 
 
+def estimated_root_joint_state(env):
+    """Use exactly the measurement consumed by the current policy step's QP."""
+    return env.action_manager.get_term('wbc_force').state_readings()
+
+
 def _reference_indices(env, offsets):
     if any(offset < 0 for offset in offsets):
         raise ValueError('FORCE2 reference offsets must be nonnegative')

@@ -175,7 +175,8 @@ class WBCACCAction(ActionTerm):
                 raise RuntimeError(f'WBCACC simulator inertia mismatch for {name}')
         for state in states:
             if not np.allclose(state['measured_momentum'], state['momentum'], atol=1e-3):
-                raise RuntimeError('WBCACC simulator/analytical centroidal momentum mismatch')
+                raise RuntimeError('WBCACC simulator/analytical centroidal momentum mismatch: '
+                                   f'measured={state["measured_momentum"]}, model={state["momentum"]}')
         self.validated = True
 
     def _finish_pending(self, states):

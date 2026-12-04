@@ -193,6 +193,10 @@ class WBCACCGPUAction(WBCACCAction):
             masks &= self.contact_override[:, :, None]
         return masks
 
+    def _controller_state(self):
+        """State estimate used by dynamics and feedback; nominal tasks use truth."""
+        return self._states()
+
     def apply_actions(self):
         # Pair diagnostics with the first physics sample after the solve,
         # including when the next QP update is still nine substeps away.
@@ -203,9 +207,10 @@ class WBCACCGPUAction(WBCACCAction):
             return
         if self.references is None:
             self._reference_states()
-        state = self._states()
         if not self.validated:
-            self._validate_simulator_model(self._cpu_states(state))
+            # Asset validation must always use uncorrupted simulator readings.
+            self._validate_simulator_model(self._cpu_states(self._states()))
+        state = self._controller_state()
         times = self._env.command_manager.get_term('motion').time_steps
         ref = select_state(self.references, times)
         ground = self._contact_measurements()

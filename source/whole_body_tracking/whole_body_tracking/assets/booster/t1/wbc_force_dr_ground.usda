@@ -14,8 +14,8 @@ def Xform "Ground"
         float physics:dynamicFriction = 1
         float physics:restitution = 0
         token physxMaterial:frictionCombineMode = "multiply"
-        # Preserve the robot's small randomized restitution against this zero-bounce floor.
-        token physxMaterial:restitutionCombineMode = "max"
+        # Match the flat baseline: zero ground restitution with multiplication.
+        token physxMaterial:restitutionCombineMode = "multiply"
     }
     def Cube "Floor" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]

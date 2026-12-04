@@ -1,4 +1,4 @@
-"""Small simulator/model perturbations and structured FORCE2 observation noise."""
+"""Simulator/model perturbations and structured FORCE2 sensor noise."""
 import math
 import torch
 
@@ -12,13 +12,15 @@ def uniform(shape, bounds, *, device, dtype=torch.float32):
 
 def perturb_inertials(masses, inertias, coms, trunk_index, mass_range, inertia_range, com_range):
     """Scale each body's mass/inertia; shift only the trunk COM, without changing axes."""
-    if min(mass_range) <= 0 or min(inertia_range) <= 0 or com_range < 0:
+    com_range = torch.as_tensor(com_range, device=coms.device, dtype=coms.dtype)
+    if (min(mass_range) <= 0 or min(inertia_range) <= 0 or com_range.shape not in ((), (3,))
+            or not bool(torch.isfinite(com_range).all() & (com_range >= 0).all())):
         raise ValueError('Mass/inertia scales must be positive and COM range nonnegative')
     mass_scale = uniform(masses.shape, mass_range, device=masses.device, dtype=masses.dtype)
     inertia_scale = uniform(masses.shape, inertia_range, device=masses.device, dtype=masses.dtype)
     shifted = coms.clone()
-    shifted[:, trunk_index, :3] += uniform((len(masses), 3), (-com_range, com_range),
-                                          device=coms.device, dtype=coms.dtype)
+    shifted[:, trunk_index, :3] += uniform((len(masses), 3), (-1., 1.),
+                                          device=coms.device, dtype=coms.dtype)*com_range
     return masses * mass_scale, inertias * inertia_scale[..., None], shifted, mass_scale, inertia_scale
 
 

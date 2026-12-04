@@ -223,38 +223,6 @@ class FalseZeroPenalty(_MotionScaledTerm):
         return value
 
 
-class ForceCapGapPenalty(_MotionScaledTerm):
-    """Squared unused capacity, normalized by each independently capped unit."""
-    def __init__(self, cfg, env):
-        super().__init__(cfg, env)
-        self.action = env.action_manager.get_term('wbc_force')
-        self.point_caps = env.action_manager.action.shape[-1] in (8, 10)
-        maximum = self.action.normal_force_max if self.point_caps else self.action.cfg.controller.contact_force_max
-        self.force_max = torch.as_tensor(maximum, device=env.action_manager.action.device, dtype=env.action_manager.action.dtype)
-        if (self.force_max.shape != (8 if self.point_caps else env.action_manager.action.shape[-1],) or
-                not bool(torch.isfinite(self.force_max).all() & (self.force_max > 0).all())):
-            raise ValueError('Force cap gap requires finite positive maxima matching the actions')
-
-    def __call__(self, env, command_name='motion'):
-        caps = decode_force_values(env.action_manager.action)
-        # Despite its name, previous_wrench holds the current policy step's QP
-        # solution by reward time, including when diagnostic recording is off.
-        forces = self.action.previous_point_forces if self.point_caps else self.action.previous_wrench
-        used = torch.zeros_like(caps) if forces is None else forces[..., 2].reshape_as(caps).to(caps)
-        # A failed solve applies damping, not its candidate wrench. Count its
-        # capacity as unused and keep nonfinite solver candidates out of rewards.
-        valid = ~self.action.qp_failed[:, None] & torch.isfinite(used)
-        used = torch.where(valid, used.clamp_min(0.), 0.)
-        gap = (caps-used/self.force_max).clamp_min(0.)
-        value = gap.square().mean(-1)*self.scale
-        metrics = _metrics(env)
-        unused = (gap*self.force_max).reshape(-1, 2, 4).sum(-1) if self.point_caps else gap*self.force_max
-        for i, side in enumerate(('left', 'right')):
-            metrics.mean(f'Caps/{side}_unused_force_N', unused[:, i])
-        metrics.mean('Reward/force_cap_gap_points_per_step', value*env.step_dt*self.cfg.weight)
-        return value
-
-
 class TrackingGainDeviationPenalty(_MotionScaledTerm):
     """Mean squared relative Kp/Kd deviation, in the clip's 100-point units."""
 
@@ -291,8 +259,8 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
     """Track all eight QP sole corners relative to whole-body COM, including swing.
 
     Center actual and reference points on their respective COMs, keeping world
-    axes and the same nominal mass weighting as COMTrackingPenalty. Sum squared
-    XYZ error over all points, then bound the total cost. Rotations contribute
+    axes and the same nominal mass weighting as COMTrackingPenalty. Bound each
+    corner's squared XYZ error separately, then average. Rotations contribute
     through the rotated corner locations. Caps and measured contact forces never
     gate this reward. Sole-point tracking metrics use these COM-relative errors.
     """
@@ -324,13 +292,62 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
         position = data.body_link_pos_w[:, self.body_ids]-env.scene.env_origins[:, None]-actual_com[:, None]
         rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
         actual_points = self.points.to(position)@rotation.transpose(-1, -2)+position[:, :, None]
-        squared_error = (actual_points-self.reference_points[self.command.time_steps]).square().sum((1, 2, 3))
-        penalty = -torch.expm1(-squared_error/self.error_scale**2)
+        squared_error = (actual_points-self.reference_points[self.command.time_steps]).square().sum(-1)
+        corner_penalty = -torch.expm1(-squared_error/self.error_scale**2)
+        penalty = corner_penalty.mean((1, 2))
         value = penalty*self.scale
         metrics = _metrics(env)
-        metrics.mean('Tracking/sole_point_position_sum_squared_m2', squared_error)
-        metrics.mean('Tracking/sole_point_position_rmse_m', (squared_error/8).sqrt())
+        metrics.mean('Tracking/sole_point_position_sum_squared_m2', squared_error.sum((1, 2)))
+        metrics.mean('Tracking/sole_point_position_rmse_m', squared_error.mean((1, 2)).sqrt())
+        metrics.mean('Tracking/sole_point_saturated_percent', 100.*(corner_penalty >= .99))
         metrics.mean('Reward/sole_point_tracking_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
+class GroundedCornerVelocityPenalty(_MotionScaledTerm):
+    """Track reference ground-tangential corner velocity, including intended sliding.
+
+    The flat ground is stationary, so world XY velocities are ground-relative.
+    Reference clearance supplies the same 1-s weight as the false-zero term.
+    Actual contact forces and policy caps never gate this cost.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.velocity_error_scale = cfg.params.get('velocity_error_scale', .2)
+        if not math.isfinite(self.velocity_error_scale) or self.velocity_error_scale <= 0:
+            raise ValueError('Corner velocity_error_scale must be finite and positive (m/s)')
+        clearance, self.body_ids, _ = _reference_clearance(env)
+        self.contact_weight = (1.-swing_weights(clearance,
+            cfg.params.get('clearance_start', .001), cfg.params.get('clearance_full', .005))).reshape(-1, 2, 4)
+        motion = self.command.motion
+        self.points = sole_vertices(motion._body_pos_w.device, motion._body_pos_w.dtype)
+        rotation = rotation_xyzw(motion._body_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        self.reference_velocity_xy = self._corner_velocity(
+            motion._body_lin_vel_w[:, self.body_ids], motion._body_ang_vel_w[:, self.body_ids], rotation)[..., :2]
+
+    def _corner_velocity(self, linear, angular, rotation):
+        offset = self.points.to(linear)@rotation.transpose(-1, -2)
+        return linear[:, :, None]+torch.cross(angular[:, :, None].expand_as(offset), offset, dim=-1)
+
+    def __call__(self, env, command_name='motion', velocity_error_scale=.2,
+                 clearance_start=.001, clearance_full=.005):
+        data = self.command.robot.data
+        rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        actual = self._corner_velocity(data.body_link_lin_vel_w[:, self.body_ids],
+            data.body_link_ang_vel_w[:, self.body_ids], rotation)[..., :2]
+        frames = self.command.time_steps
+        squared_error = (actual-self.reference_velocity_xy[frames]).square().sum(-1)
+        corner_penalty = (squared_error/self.velocity_error_scale**2).clamp_max(1.)
+        weight = self.contact_weight[frames]
+        denominator = weight.sum((1, 2)).clamp_min(1.)
+        penalty = (weight*corner_penalty).sum((1, 2))/denominator
+        value = penalty*self.scale
+        metrics = _metrics(env)
+        metrics.mean('Tracking/grounded_corner_tangential_velocity_rmse_m_s',
+                     ((weight*squared_error).sum((1, 2))/denominator).sqrt())
+        metrics.mean('Tracking/grounded_corner_velocity_clipped_percent',
+                     100.*(weight*(corner_penalty >= 1.)).sum((1, 2))/denominator)
+        metrics.mean('Reward/grounded_corner_velocity_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 
 
@@ -344,6 +361,8 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
     Both states use world axes and the controller's fixed inertial model. The
     reference uses NPZ poses and velocities directly, without differentiation.
     Actual values use post-physics simulator data, not the earlier QP snapshot.
+    Bound position, linear-velocity and angular-velocity costs separately, then
+    average so one large error cannot saturate the other two components.
     """
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -399,15 +418,18 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
         position_error = (actual_com-self.reference_com[frames]).square().sum(-1)
         velocity_error = (actual_velocity-self.reference_velocity[frames]).square().sum(-1)
         angular_velocity_error = (actual_angular_velocity-self.reference_angular_velocity[frames]).square().sum(-1)
-        normalized_error = (position_error/self.error_scale**2+
-                            velocity_error/self.velocity_error_scale**2+
-                            angular_velocity_error/self.angular_velocity_error_scale**2)
-        penalty = -torch.expm1(-normalized_error)
+        normalized_error = torch.stack((position_error/self.error_scale**2,
+                                        velocity_error/self.velocity_error_scale**2,
+                                        angular_velocity_error/self.angular_velocity_error_scale**2), -1)
+        component_penalty = -torch.expm1(-normalized_error)
+        penalty = component_penalty.mean(-1)
         value = penalty*self.scale
         metrics = _metrics(env)
         metrics.mean('Tracking/com_position_error_m', position_error.sqrt())
         metrics.mean('Tracking/com_linear_velocity_error_m_s', velocity_error.sqrt())
         metrics.mean('Tracking/com_angular_velocity_error_rad_s', angular_velocity_error.sqrt())
+        for i, name in enumerate(('position', 'linear_velocity', 'angular_velocity')):
+            metrics.mean(f'Tracking/com_{name}_penalty', component_penalty[:, i])
         metrics.mean('Reward/com_tracking_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 

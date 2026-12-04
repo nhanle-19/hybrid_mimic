@@ -185,6 +185,7 @@ def test_force2_configuration_uses_contact_lookahead_for_both_networks():
     configure = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'configure_wbc_force')
     namespace = dict(reference_window=observations.reference_window,
                      reference_momentum_window=observations.reference_momentum_window,
+                     estimated_root_joint_state=observations.estimated_root_joint_state,
                      WBCForceActionsCfg=lambda: NS(wbc_force=NS()),
                      WBCForceRewardsCfg=lambda: NS(), ObservationTermCfg=NS, TerminationTermCfg=NS,
                      actual_root_joint_state=object(), qp_failed=object())
@@ -199,10 +200,11 @@ def test_force2_configuration_uses_contact_lookahead_for_both_networks():
         assert group.reference.history_length == 0
         assert group.history_length is None
         assert group.actual_state.history_length == 5
-        assert group.actual_state.func is namespace['actual_root_joint_state']
         assert group.reference_momentum.func is observations.reference_momentum_window
         assert group.reference_momentum.params == group.reference.params
         assert group.reference_momentum.history_length == 0
+    assert cfg.observations.policy.actual_state.func is observations.estimated_root_joint_state
+    assert cfg.observations.critic.actual_state.func is namespace['actual_root_joint_state']
 
 
 @pytest.fixture

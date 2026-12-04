@@ -1,4 +1,4 @@
-"""Sole-corner and whole-body COM tracking for FORCE2, without Isaac Sim."""
+"""FORCE2 reference support and tracking rewards, without Isaac Sim."""
 import ast
 import importlib.util
 from pathlib import Path
@@ -42,6 +42,7 @@ def make_env(frames=10, dt=.02, steps=(0, 0)):
     offsets = torch.tensor([[0., .03, 0.], [-.2, .1, 0.], [.05, 0., 0.]], dtype=dtype)
     data = NS(body_link_pos_w=link_pos.clone(), body_link_quat_w=quat[current].clone(),
               body_com_pos_w=link_pos+offsets, body_com_lin_vel_w=torch.zeros_like(link_pos),
+              body_link_lin_vel_w=torch.zeros_like(link_pos),
               body_link_ang_vel_w=torch.zeros_like(link_pos))
     robot = NS(body_names=names, data=data)
     command = NS(time_steps=current, motion=motion, robot=robot)
@@ -49,7 +50,7 @@ def make_env(frames=10, dt=.02, steps=(0, 0)):
                mass=torch.tensor([4., 1., 2.], dtype=dtype),
                com_local=torch.tensor([[.1, .2, 0.], [.05, 0., 0.], [0., .03, 0.]], dtype=dtype),
                inertia=torch.diag_embed(torch.tensor([[.1, .2, .3], [.02, .03, .04], [.03, .04, .05]], dtype=dtype)))
-    action = NS(dynamics=model)
+    action = NS(dynamics=model, cfg=NS(controller=NS(ground_height=0.)))
     return NS(num_envs=count, device='cpu', step_dt=dt,
               command_manager=NS(get_term=lambda _: command),
               action_manager=NS(get_term=lambda _: action, action=torch.zeros(count, 8)),
@@ -58,6 +59,116 @@ def make_env(frames=10, dt=.02, steps=(0, 0)):
 
 def term_cfg(scale=.05):
     return NS(params={'error_scale': scale}, weight=-.25)
+
+
+def velocity_cfg(scale=.2):
+    return NS(params={'velocity_error_scale': scale}, weight=-.08)
+
+
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_corner_velocity_allows_reference_sliding_ignores_vertical_motion_and_caps(rewards, action_dim):
+    env = make_env(steps=(0,))
+    env.action_manager.action = torch.zeros(1, action_dim)
+    command = env.command_manager.get_term('motion')
+    command.motion._body_lin_vel_w[:, [0, 2], 0] = .3
+    command.robot.data.body_link_lin_vel_w[:, [0, 2], 0] = .3
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    torch.testing.assert_close(term(env), torch.zeros(1, dtype=torch.float64))
+    command.robot.data.body_link_lin_vel_w[:, :, 2] = 100.
+    env.action_manager.action.fill_(-100.)
+    torch.testing.assert_close(term(env), torch.zeros(1, dtype=torch.float64))
+    # Stopping an intended slide is an error even when the corner is grounded.
+    command.robot.data.body_link_lin_vel_w[:, [0, 2], 0] = 0.
+    torch.testing.assert_close(term(env)/term.scale, torch.ones(1, dtype=torch.float64))
+    env.action_manager.action.fill_(100.)
+    torch.testing.assert_close(term(env)/term.scale, torch.ones(1, dtype=torch.float64))
+
+
+def test_corner_velocity_averages_clipped_squared_xy_errors(rewards):
+    env = make_env()
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    data = term.command.robot.data
+    data.body_link_lin_vel_w[0, 2, 0] = .1
+    data.body_link_lin_vel_w[0, 0, 1] = .2
+    data.body_link_lin_vel_w[1, 2, 0] = 5.
+    expected = torch.tensor([(.25+1)/2, .5], dtype=torch.float64)
+    torch.testing.assert_close(term(env)/term.scale, expected)
+    # Measured heights/contact do not erase reference-requested support.
+    data.body_link_pos_w[..., 2] += 1.
+    torch.testing.assert_close(term(env)/term.scale, expected)
+
+
+def test_corner_velocity_includes_rotated_angular_lever_arm_for_actual_and_reference(rewards):
+    env = make_env(steps=(0,))
+    command = env.command_manager.get_term('motion')
+    motion, data = command.motion, command.robot.data
+    quat = torch.tensor([2.**-.5, 0., 0., 2.**-.5], dtype=torch.float64)
+    motion._body_quat_w[:, [0, 2]] = quat
+    data.body_link_quat_w[:, [0, 2]] = quat
+    motion._body_ang_vel_w[:, [0, 2], 2] = .4
+    data.body_link_ang_vel_w[:, [0, 2], 2] = .4
+    data.body_com_lin_vel_w[:] = 999.  # Must use link-origin velocity instead.
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    torch.testing.assert_close(term(env), torch.zeros(1, dtype=torch.float64))
+    # Delta omega along world X: after yaw 90deg, v_y=-delta*z and v_x=0.
+    data.body_link_ang_vel_w[:, [0, 2], 0] += .2
+    expected = (.2*.03/.2)**2
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([expected], dtype=torch.float64), atol=1e-9, rtol=1e-6)
+    # Z rotation additionally depends on the actual XY corner lever arm.
+    data.body_link_ang_vel_w[:, [0, 2], 0] = 0.
+    data.body_link_ang_vel_w[:, [0, 2], 2] += .2
+    points = rewards.sole_vertices(dtype=torch.float64)
+    expected = (.2**2*points[..., :2].square().sum(-1)/.2**2).mean()
+    torch.testing.assert_close(term(env)/term.scale, expected[None])
+
+
+def test_corner_velocity_uses_per_corner_reference_weights_and_denominator_floor(rewards):
+    import math
+    env = make_env(steps=(0,))
+    command = env.command_manager.get_term('motion')
+    motion, data = command.motion, command.robot.data
+    # Tilt the left foot: heel weight .15625 each; toes and right foot in swing.
+    angle = -.05
+    motion._body_quat_w[:, 2] = torch.tensor([math.cos(angle/2), 0., math.sin(angle/2), 0.])
+    rotation = rewards.rotation_xyzw(motion._body_quat_w[0, 2][[1, 2, 3, 0]])
+    points = rewards.sole_vertices(dtype=torch.float64)[0]@rotation.T
+    motion._body_pos_w[:, 2, 2] = .004-points[:, 2].min()
+    motion._body_pos_w[:, 0, 2] = .2
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    zero = rewards.FalseZeroPenalty(NS(params={}, weight=-.1), env)
+    torch.testing.assert_close(term.contact_weight.flatten(1), zero.contact_weight)
+    torch.testing.assert_close(term.contact_weight[0, 0], torch.tensor([.15625, .15625, 0., 0.], dtype=torch.float64), atol=1e-7, rtol=1e-6)
+    data.body_link_lin_vel_w[:, 2, 0] = .1
+    data.body_link_lin_vel_w[:, 0, 0] = 100.  # Ungrounded reference contributes zero.
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([.3125*.25], dtype=torch.float64), atol=1e-7, rtol=1e-6)
+
+
+def test_corner_velocity_is_zero_and_finite_when_reference_has_no_support(rewards):
+    env = make_env()
+    command = env.command_manager.get_term('motion')
+    command.motion._body_pos_w[:, [0, 2], 2] += 1.
+    command.robot.data.body_link_lin_vel_w[:] = 100.
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    torch.testing.assert_close(term(env), torch.zeros(2, dtype=torch.float64))
+
+
+@pytest.mark.parametrize('frames,dt', [(10, .02), (100, .01)])
+def test_corner_velocity_preserves_clip_scaling_and_weight(rewards, frames, dt):
+    env = make_env(frames=frames, dt=dt)
+    term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    term.command.robot.data.body_link_lin_vel_w[..., 0] = .3
+    torch.testing.assert_close(term(env)*dt*frames*term.cfg.weight,
+                               torch.full((2,), -8., dtype=torch.float64), atol=1e-6, rtol=1e-7)
+    term.command.time_steps[1] = frames//2
+    term.command.motion.clip_bounds = lambda t: (torch.zeros_like(t), torch.where(t == 0, frames//2, frames))
+    values = term(env)
+    torch.testing.assert_close(values[0], 2*values[1])
+
+
+@pytest.mark.parametrize('scale', [0., -.1, float('nan'), float('inf')])
+def test_corner_velocity_rejects_invalid_scale(rewards, scale):
+    with pytest.raises(ValueError, match='velocity_error_scale'):
+        rewards.GroundedCornerVelocityPenalty(velocity_cfg(scale), make_env())
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
@@ -99,19 +210,19 @@ def test_sole_tracking_centers_on_mass_weighted_com_from_current_simulator_state
     data.body_com_pos_w[0, 1, 0] += .07  # Trunk: 4/7 mass, COM shifts .04 m.
     data.body_com_pos_w[1, 2, 0] += .07  # Left foot: 1/7 mass, COM shifts .01 m.
     error = torch.tensor([.04, .01], dtype=torch.float64)
-    expected = -torch.expm1(-8*error.square()/.05**2)
+    expected = -torch.expm1(-error.square()/.05**2)
     torch.testing.assert_close(term(env)/term.scale, expected)
 
 
-def test_sole_tracking_sums_all_eight_points_without_cap_or_contact_gating(rewards):
+def test_sole_tracking_bounds_each_corner_then_averages_without_cap_or_contact_gating(rewards):
     env = make_env()
     term = rewards.SolePointTrackingPenalty(term_cfg(), env)
     data = term.command.robot.data
     data.body_link_pos_w[0, 2, 0] += .01  # Left only: four corner errors.
     data.body_link_pos_w[1, [0, 2], 0] += .01  # Both feet: eight corner errors.
     summed = torch.tensor([4., 8.], dtype=torch.float64)*.01**2
-    expected = -torch.expm1(-summed/.05**2)
-    torch.testing.assert_close(term(env)/term.scale, expected)
+    expected = torch.tensor([.5, 1.], dtype=torch.float64)*(-torch.expm1(torch.tensor(-.01**2/.05**2)))
+    torch.testing.assert_close(term(env)/term.scale, expected, atol=1e-9, rtol=1e-6)
     env.action_manager.action.fill_(-100.)
     torch.testing.assert_close(term(env)/term.scale, expected)
     env.action_manager.action.fill_(100.)
@@ -126,8 +237,20 @@ def test_sole_rotation_is_penalized_even_with_unchanged_link_origin(rewards):
     term = rewards.SolePointTrackingPenalty(term_cfg(scale=.5), env)
     term.command.robot.data.body_link_quat_w[:, 2] = torch.tensor([0., 0., 0., 1.])  # Left yaw pi.
     points = rewards.sole_vertices(dtype=torch.float64)[0]
-    summed = 4*points[:, :2].square().sum()
-    torch.testing.assert_close(term(env)/term.scale, -torch.expm1(-summed/.5**2)[None])
+    corner_squared = 4*points[:, :2].square().sum(-1)
+    expected = -torch.expm1(-corner_squared/.5**2).sum()/8
+    torch.testing.assert_close(term(env)/term.scale, expected[None])
+
+
+def test_one_bad_foot_does_not_saturate_the_other_foot_tracking(rewards):
+    env = make_env(steps=(0,))
+    term = rewards.SolePointTrackingPenalty(term_cfg(), env)
+    data = term.command.robot.data
+    data.body_link_pos_w[:, 2, 0] += 10.  # All four left costs saturate.
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([.5], dtype=torch.float64))
+    data.body_link_pos_w[:, 0, 0] += .05
+    expected = .5+.5*(1.-torch.exp(torch.tensor(-1., dtype=torch.float64)))
+    torch.testing.assert_close(term(env)/term.scale, expected[None])
 
 
 def test_com_uses_all_link_masses_local_offsets_and_current_simulator_state(rewards):
@@ -141,7 +264,7 @@ def test_com_uses_all_link_masses_local_offsets_and_current_simulator_state(rewa
     data.body_com_pos_w[0, 1, 0] += .07  # 4/7 mass: whole-body COM moves .04 m.
     data.body_com_pos_w[1, 2, 0] += .07  # 1/7 mass: whole-body COM moves .01 m.
     error = torch.tensor([.04, .01], dtype=torch.float64)
-    torch.testing.assert_close(term(env)/term.scale, -torch.expm1(-error.square()/.05**2))
+    torch.testing.assert_close(term(env)/term.scale, -torch.expm1(-error.square()/.05**2)/3)
     logs = rewards._metrics(env).drain()
     assert logs['WBCForce/Tracking/com_position_error_m'] == pytest.approx(.025)
 
@@ -156,17 +279,28 @@ def test_com_penalizes_linear_and_angular_velocity_with_zero_position_error(rewa
     omega = torch.tensor([0., 0., .5], dtype=torch.float64)
     data.body_link_ang_vel_w[1] = omega
     data.body_com_lin_vel_w[1] = torch.cross(omega.expand_as(offset[1]), offset[1], dim=-1)
-    expected = -torch.expm1(torch.full((2,), -1., dtype=torch.float64))
+    expected = -torch.expm1(torch.full((2,), -1., dtype=torch.float64))/3
     torch.testing.assert_close(term(env)/term.scale, expected)
     logs = rewards._metrics(env).drain()
     assert logs['WBCForce/Tracking/com_position_error_m'] == pytest.approx(0., abs=1e-14)
     assert logs['WBCForce/Tracking/com_linear_velocity_error_m_s'] == pytest.approx(.1)
     assert logs['WBCForce/Tracking/com_angular_velocity_error_rad_s'] == pytest.approx(.25)
-    # Position and both velocity costs add inside the bounded penalty.
+    # Each component at its own scale has cost 1-exp(-1), then they average.
     data.body_link_ang_vel_w[0] = omega
     data.body_com_lin_vel_w[0] += torch.cross(omega.expand_as(offset[0]), offset[0], dim=-1)
     data.body_com_pos_w[0, :, 0] += .05
-    torch.testing.assert_close(term(env)[0]/term.scale[0], -torch.expm1(torch.tensor(-3., dtype=torch.float64)))
+    torch.testing.assert_close(term(env)[0]/term.scale[0], -torch.expm1(torch.tensor(-1., dtype=torch.float64)))
+
+
+def test_large_com_position_error_does_not_mask_velocity_improvement(rewards):
+    env = make_env(steps=(0,))
+    term = rewards.COMTrackingPenalty(term_cfg(), env)
+    data = term.command.robot.data
+    data.body_com_pos_w[:, :, 0] += 10.
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([1/3], dtype=torch.float64))
+    data.body_com_lin_vel_w[:, :, 0] = .2
+    expected = (2.-torch.exp(torch.tensor(-1., dtype=torch.float64)))/3
+    torch.testing.assert_close(term(env)/term.scale, expected[None])
 
 
 def test_reference_centroidal_velocity_recovers_rigid_motion_with_rotated_com_offsets(rewards):
@@ -213,11 +347,13 @@ def test_tracking_clip_cost_preserves_normalization_and_bounds(rewards, name, fr
     data = term.command.robot.data
     # A COM displacement with fixed sole poses exercises both tracking terms.
     data.body_com_pos_w += torch.tensor([.03, .04, 0.])
-    exponent = 8. if name == 'SolePointTrackingPenalty' else 1.
-    expected = -25*(1.-torch.exp(torch.tensor(-exponent, dtype=torch.float64)))
+    divisor = 1. if name == 'SolePointTrackingPenalty' else 3.
+    expected = -25*(1.-torch.exp(torch.tensor(-1., dtype=torch.float64)))/divisor
     # Shared per-clip scaling is float32, including when geometry is float64.
     torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames, expected.expand(2), atol=4e-6, rtol=1e-7)
     data.body_com_pos_w += 100.
+    data.body_com_lin_vel_w += 1000.
+    data.body_link_ang_vel_w += 1000.
     env.termination_manager.terminated[:] = True
     torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames,
                                torch.full((2,), -25., dtype=torch.float64), atol=4e-6, rtol=1e-7)
@@ -265,7 +401,12 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.swing_force.weight == -.125
     assert config.action_change.weight == -.6
     assert config.false_zero.weight == -.1
-    assert config.force_cap_gap.weight == -.08
+    assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')
+    assert not hasattr(config, 'force_excess')
+    assert config.grounded_corner_velocity.func is rewards.GroundedCornerVelocityPenalty
+    assert config.grounded_corner_velocity.weight == -.08
+    assert config.grounded_corner_velocity.params == {
+        'velocity_error_scale': .2, 'clearance_start': .001, 'clearance_full': .005}
 
 
 def test_force2_long_clip_reaches_its_boundary_without_fixed_timeout(rewards):

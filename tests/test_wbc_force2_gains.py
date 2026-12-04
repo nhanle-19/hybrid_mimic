@@ -118,7 +118,7 @@ def test_all_contact_rewards_ignore_appended_gain_outputs(rewards):
     env = point_env(count=2)
     env.action_manager.action = torch.zeros(2, 10)
     terms = [cls(NS(params={}, weight=-.1), env) for cls in
-             (rewards.SwingForcePenalty, rewards.FalseZeroPenalty, rewards.ForceCapGapPenalty,
+             (rewards.SwingForcePenalty, rewards.FalseZeroPenalty,
               rewards.ForceActionChangePenalty)]
     before = [term(env).clone() for term in terms]
     env.action_manager.action[:, 8:] = torch.tensor([[-100., 100.], [100., -100.]])
@@ -135,9 +135,8 @@ def test_all_contact_rewards_ignore_appended_gain_outputs(rewards):
     assert change[0] > 0 and change[1] == 0
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-@pytest.mark.parametrize('randomized', [False, True])
-def test_force2_action_initializes_and_resets_gain_outputs(action_modules, monkeypatch, enabled, randomized):
+@pytest.fixture
+def force2_action_module(action_modules, monkeypatch):
     action, gpu = action_modules
     aliases = {
         'gain_tasks.t1_wbc_acc.wbc_acc_action': action,
@@ -155,6 +154,13 @@ def test_force2_action_initializes_and_resets_gain_outputs(action_modules, monke
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, name, module)
         spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('randomized', [False, True])
+def test_force2_action_initializes_and_resets_gain_outputs(force2_action_module, enabled, randomized):
+    module = force2_action_module
     config = module.WBCForceActionCfg()
     config.backend, config.domain_randomization = 'osqp', randomized
     config.controller.learned_posture_gains = enabled

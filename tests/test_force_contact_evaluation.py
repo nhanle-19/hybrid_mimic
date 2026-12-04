@@ -179,7 +179,8 @@ def test_nominal_evaluation_removes_all_dr_without_relying_on_task_name():
     exec(compile(ast.Module(body=[helper], type_ignores=[]), '<nominal_eval>', 'exec'), namespace)
     configure = namespace['configure_nominal_evaluation']
     cfg = SimpleNamespace(
-        actions=SimpleNamespace(wbc_force=SimpleNamespace(domain_randomization=True, controller=object())),
+        actions=SimpleNamespace(wbc_force=SimpleNamespace(domain_randomization=True, controller=object(),
+            state_noise=SimpleNamespace(enabled=True))),
         events=object(), scene=SimpleNamespace(robot=object(), terrain=object()),
         commands=SimpleNamespace(motion=SimpleNamespace(pose_range={'x': (-.005, .005)},
             velocity_range={'x': (-.03, .03)}, joint_position_range=(-.005, .005))),
@@ -190,6 +191,7 @@ def test_nominal_evaluation_removes_all_dr_without_relying_on_task_name():
     assert cfg.events is nominal.events
     assert cfg.scene.robot is nominal.scene.robot and cfg.scene.terrain is nominal.scene.terrain
     assert not cfg.actions.wbc_force.domain_randomization
+    assert not cfg.actions.wbc_force.state_noise.enabled
     assert cfg.actions.wbc_force.controller is controller
     assert cfg.commands.motion.pose_range == cfg.commands.motion.velocity_range == {}
     assert cfg.commands.motion.joint_position_range == (0., 0.)
@@ -249,6 +251,62 @@ def test_contact_geometry_retains_stationary_toe_during_rotation():
     np.testing.assert_allclose(speed[0, 0, 0], 0., atol=1e-12)
     np.testing.assert_allclose(speed[0, 0, 1], [0., -.2, 0.], atol=1e-12)
     np.testing.assert_allclose(points[0, 0, :, 2], 0.)
+
+
+def test_shared_sensor_reader_migration_keeps_layout_checks():
+    from copy import deepcopy
+    tree = ast.parse((ROOT/'scripts/rsl_rl/eval_force_contacts.py').read_text())
+    helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name in ('normalized', 'configure_checkpoint_observations')]
+    namespace = {}
+    exec(compile(ast.Module(body=helpers, type_ignores=[]), '<checkpoint_obs>', 'exec'), namespace)
+    old = 'whole_body_tracking.tasks.tracking.config.t1_wbc_acc.observations:actual_root_joint_state'
+    new = 'whole_body_tracking.tasks.tracking.config.t1_wbc_force2.observations:estimated_root_joint_state'
+    class Group(SimpleNamespace):
+        def to_dict(self):
+            return deepcopy(vars(self))
+    cfg = SimpleNamespace(observations=SimpleNamespace(
+        policy=Group(enable_corruption=False, actual_state={'func': new, 'noise': None, 'history_length': 5}),
+        critic=Group(enable_corruption=False, actual_state={'func': old, 'noise': None, 'history_length': 5})))
+    saved = {'observations': {name: group.to_dict() for name, group in vars(cfg.observations).items()}}
+    saved['observations']['policy']['actual_state'].update(func=old, noise={'joint_position': .005})
+    saved['observations']['policy']['enable_corruption'] = True
+    namespace['configure_checkpoint_observations'](cfg, saved)
+    assert cfg.observations.policy.actual_state['func'] == new
+    assert cfg.observations.policy.actual_state['noise'] is None
+    cfg.observations.policy.actual_state['history_length'] = 4
+    with pytest.raises(ValueError, match='observations differ: policy'):
+        namespace['configure_checkpoint_observations'](cfg, saved)
+
+
+def test_suite_forwards_noise_and_refuses_clean_results_for_noisy_request(tmp_path, monkeypatch):
+    suite = load('eval_force_motion_suite')
+    checkpoint = tmp_path/'model.pt'
+    checkpoint.write_bytes(b'checkpoint')
+    motions = tmp_path/'motions'
+    motions.mkdir()
+    (motions/'clip.npz').write_bytes(b'motion')
+    digest = hashlib.sha256(b'motion').hexdigest()
+    (motions/'manifest.json').write_text(json.dumps({'motions': [{'file': 'clip.npz', 'sha256': digest}]}))
+    output = tmp_path/'output'
+    argv = ['suite', '--checkpoint', str(checkpoint), '--motions', str(motions), '--output', str(output),
+            '--state_noise', 'moderate']
+    monkeypatch.setattr(sys, 'argv', argv)
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        if '--checkpoint' in command:
+            (output/'clip/diagnostics.npz').touch()
+            (output/'clip/run.json').write_text(json.dumps(dict(task='Tracking-WBC-FORCE-T1-v0',
+                checkpoint_sha256=hashlib.sha256(b'checkpoint').hexdigest(), motion_sha256=digest,
+                qp_contact_model='sole_corners', force_cap_scope='per_sole_vertex', state_noise_mode='none')))
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(suite.subprocess, 'run', run)
+    suite.main()
+    assert calls[0][calls[0].index('--state_noise')+1] == 'moderate'
+    monkeypatch.setattr(sys, 'argv', argv+['--skip_existing'])
+    with pytest.raises(ValueError, match='different state noise'):
+        suite.main()
 
 
 def test_swing_events_keep_prefix_suffix_and_empty_denominators():

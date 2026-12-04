@@ -561,14 +561,61 @@ run; the old 546-input checkpoints cannot be resumed directly.
 The critic receives the same reference momentum block along with its
 privileged inputs and all ten previous actions. The eight FORCE reward terms
 are shared across clips: completion, swing force, action change, false zero,
-unused cap, gain deviation, sole-point tracking, and COM tracking.
+grounded-corner tangential velocity, gain deviation, sole-point position, and
+COM tracking. There is no force-gap, requested-force or excess-capacity penalty.
 
-The sole-point position penalty compares each actual corner relative to the
+The sole-point position cost compares each actual corner relative to the
 actual whole-body COM against its reference corner relative to the reference
-COM, with both expressed in world axes. Its tracking metrics use the same
-COM-relative errors. The separate COM penalty continues to track world-space
-COM motion. The sole-point error scale, weight, and per-clip normalization are
-unchanged.
+COM, with both expressed in world axes. Apply the exponential to each corner's
+squared XYZ error separately, then average over the eight corners:
+
+```text
+L_sole = mean_i(1 - exp(-||p_i - p_ref_i||^2 / 0.05^2))
+```
+
+Its weight remains **-0.25**. Each corner has a 5 cm scale; errors from other
+corners do not enter its exponential. Logged position RMS and summed squared
+errors keep their existing meaning; `Tracking/sole_point_saturated_percent`
+reports the fraction of corners whose individual cost is at least 0.99.
+
+The COM cost tracks world-space position, linear velocity and equivalent locked
+angular velocity. Normalize each squared error by its existing scale, apply
+three separate exponentials, then average:
+
+```text
+E_p = ||com - com_ref||^2 / 0.05^2
+E_v = ||velocity - velocity_ref||^2 / 0.2^2
+E_omega = ||angular_velocity - angular_velocity_ref||^2 / 0.5^2
+L_COM = ((1 - exp(-E_p)) + (1 - exp(-E_v)) + (1 - exp(-E_omega))) / 3
+```
+
+Its weight remains **-0.25**. One saturated component contributes at most one
+third of this cost, preserving sensitivity to the other components. The
+`Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
+the three unweighted component costs separately.
+
+`grounded_corner_velocity` tracks each reference-grounded corner's world XY
+velocity relative to the stationary ground, with weight **-0.08** and default
+**v0 = 0.2 m/s**:
+
+```text
+corner_velocity = foot_link_linear_velocity + cross(foot_angular_velocity, rotated_corner_offset)
+w_i = 1 - s_i
+L_velocity = sum_i(w_i * min(||v_i_xy - v_ref_i_xy||^2 / v0^2, 1)) / max(1, sum_i(w_i))
+```
+
+The reference supplies both the velocity target and the existing clearance
+weight: full contact weight at or below 1 mm, smoothly decreasing to zero at
+5 mm. The term retains intentional reference sliding, includes foot rotation,
+and contributes zero when all reference corners are airborne. Policy caps and
+measured contacts do not gate it. Adjust the scale with
+`env.rewards.grounded_corner_velocity.params.velocity_error_scale` and its
+weight with `env.rewards.grounded_corner_velocity.weight`. Logs include the
+weighted velocity error, fraction at the clipping threshold and reward points.
+
+All costs retain the shared `100 / clip_frame_count` per-step normalization.
+These changes apply to future training; existing checkpoints retain their
+learned behavior until trained with the revised rewards.
 
 FORCE and both FORCE2 training variants disable the inherited fixed-duration termination:
 training attempts end at their selected clip's boundary or on a torso/QP
@@ -630,28 +677,54 @@ Use the task selection to enable DR: changing only the action's
 
 | Quantity | Default variation |
 | --- | --- |
-| Static/dynamic contact friction | 0.55–0.65; dynamic never exceeds static |
-| Contact restitution | 0–0.02; DR floor uses max combination so this variation takes effect |
+| Static/dynamic contact friction | 0.30–0.99; dynamic never exceeds static |
+| Contact restitution | Robot samples 0–0.5; like the flat baseline, multiplication with the zero-restitution floor gives zero effective bounce |
 | Body mass / inertia | Mass ±3%; inertia tensor scaled ±5%, independently per body/environment |
-| Trunk center of mass | ±3 mm per axis |
-| Initial root pose | XY ±5 mm, Z +0–3 mm; roll/pitch ±0.01 rad, yaw ±0.02 rad |
-| Initial root velocity | XY ±0.03 m/s, Z ±0.01 m/s; angular velocity ±0.03 rad/s |
-| Initial joint position | ±0.005 rad, clipped to joint limits |
-| Actor joint observation noise | Position ±0.005 rad; velocity ±0.05 rad/s |
-| Actor root observation noise | Position ±2 mm; orientation up to 0.005 rad; linear/angular velocity ±0.02 m/s or rad/s |
+| Trunk center of mass | X ±25 mm; Y/Z ±50 mm |
+| Initial root pose | XY ±50 mm, Z ±10 mm; roll/pitch ±0.1 rad, yaw ±0.2 rad |
+| Initial root velocity | XY ±0.5 m/s, Z ±0.2 m/s; roll/pitch ±0.52 rad/s, yaw ±0.78 rad/s |
+| Initial joint position | ±0.1 rad, clipped to joint limits |
+| Shared actor/QP joint measurement noise | Position ±0.005 rad; velocity ±0.05 rad/s |
+| Shared actor/QP root measurement noise | Position ±2 mm; orientation up to 0.005 rad; linear/angular velocity ±0.02 m/s or rad/s |
 | Actuation delay | 0–2 physics steps (0–4 ms), sampled per actuator group/environment at reset |
 | Velocity pushes | XY ±0.1 m/s and yaw ±0.1 rad/s, every 4–8 s |
 | External wrench pulses | ±5 N and ±0.5 Nm per trunk-local axis for 0.1 s, every 6–10 s |
 | Joint static friction / armature | Coefficient 0–0.005; armature 0–0.0005 kg·m² |
 
-Physical parameters are sampled at startup, while reset perturbations and delays
-are resampled each episode. Observation noise affects the actor's measured state
-before history stacking; references, critic observations and QP state inputs stay
-clean. Orientation noise preserves unit quaternions. The QP retains nominal
-inertias and friction 0.6, so the policy experiences small model errors. Startup
-validation checks the nominal asset before sampling, then verifies the exact
-sampled parameters and kinematic frames before applying torque. It does not
-disable model checks or change the solver's feasibility tolerances.
+Friction, COM offsets and reset ranges follow the local `Tracking-Flat-T1-v0`
+baseline. Velocity pushes and external wrench pulses retain their previous mild
+settings. Actuator PD randomization and default joint-target offsets are not
+copied into this direct-torque controller; its actuator PD remains zero. The
+existing small mass/inertia, friction/armature and delay variations remain.
+
+Physical parameters are sampled at startup; reset perturbations and delays are
+resampled each episode. The actor and QP share one noisy 59-value joint/root
+reading per policy step, before actor history stacking. QP dynamics, Jacobians,
+COM, momentum and feedback are all recomputed from this same estimate. The
+sample is held between policy updates; partial resets discard only the affected
+environments' cached readings. References, critic observations, tracking-reward
+measurements and evaluation truth stay clean. Orientation noise preserves unit
+quaternions; noisy velocities are sampled directly, not differentiated from
+noisy positions. This is bounded uniform noise at 50 Hz, with no accumulating
+bias or drift model. The moderate bounds are engineering starting values, not
+hardware-calibrated sensor specifications or evidence of successful transfer.
+
+Control the shared sensor model with `env.actions.wbc_force.state_noise.enabled`
+and its `joint_position`, `joint_velocity`, `root_position`, `orientation`,
+`linear_velocity` and `angular_velocity` bounds. DR training enables it;
+nominal FORCE2 and default evaluations disable it. The QP retains nominal
+inertias and friction 0.6, including on lower-friction randomized ground.
+Startup validation always uses clean simulator data to check the nominal asset,
+sampled parameters and kinematic frames. Solver tolerances are unchanged.
+
+For an evaluation with nominal physics and the shared moderate sensor model,
+pass `--state_noise moderate` to `scripts/rsl_rl/eval_force_contacts.py` or
+`scripts/eval_force_motion_suite.py`. The default is `--state_noise none`.
+Results record the sensor configuration plus true and controller q/v. Existing
+eight- and ten-output checkpoints keep their input dimensions; the evaluation
+script accepts the known same-layout sensor-reader migration and checks other
+observation fields. Noise robustness must be measured on a held-out evaluation;
+an unchanged checkpoint has not been trained with the new QP sensor noise.
 
 From the repository root with `hybridmimic` active and W&B logged in:
 
@@ -670,12 +743,13 @@ ranges and disturbance counts under `DomainRandomization/*`; the full settings
 are saved in each run's `params/env.yaml`. Hydra overrides can adjust individual
 fields, for example
 `env.events.model_parameters.params.mass_scale_range=[0.98,1.02]` or
-`env.observations.policy.actual_state.noise.joint_position=0.003`.
+`env.actions.wbc_force.state_noise.joint_position=0.003`.
 
 The contact evaluation suite defaults to FORCE and
 `retargeted_motion/training_list`. It selects `logs/rsl_rl/force/` and evaluates
-nominal physics without observation noise or disturbances, recording that scope
-in the report metadata. `Tracking-WBC-FORCE-T1-Eval-v0` and
+nominal physics without sensor noise or disturbances by default. Add
+`--state_noise moderate` to test shared actor/QP sensor noise with nominal physics;
+the report metadata records this scope. `Tracking-WBC-FORCE-T1-Eval-v0` and
 `Tracking-WBC-FORCE2-DR-T1-Eval-v0` also use nominal evaluation physics. These are baseline evaluations, not
 randomized robustness sweeps.
 

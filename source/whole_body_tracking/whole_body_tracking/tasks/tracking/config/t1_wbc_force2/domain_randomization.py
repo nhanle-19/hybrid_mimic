@@ -1,4 +1,4 @@
-"""Mild FORCE2 training randomization; the controller retains its nominal model."""
+"""Baseline physical/reset DR with moderate shared sensors and mild pushes."""
 import math
 import numpy as np
 import torch
@@ -6,11 +6,10 @@ import torch
 from isaaclab.envs import mdp
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.noise import NoiseCfg
 from whole_body_tracking.assets import ASSET_DIR
 from whole_body_tracking.robots.actuator import DelayedImplicitActuatorCfg
 from whole_body_tracking.utils.wbc_force_randomization import (
-    perturb_inertials, require_match, state_observation_noise, uniform,
+    perturb_inertials, require_match, uniform,
 )
 
 
@@ -51,7 +50,7 @@ def randomize_physics(env, env_ids, mass_scale_range, inertia_scale_range, trunk
         'joint_friction_max': float(friction.max()), 'armature_max': float(armature.max()),
         'velocity_pushes_total': 0., 'wrench_pulses_total': 0.,
     }
-    print(f'[INFO] FORCE2 mild domain randomization active; nominal QP model retained. {metrics}', flush=True)
+    print(f'[INFO] FORCE2 domain randomization active; nominal QP model retained. {metrics}', flush=True)
 
 
 def validate_randomized_physics(action, states):
@@ -91,25 +90,14 @@ def start_wrench_pulse(env, env_ids, force_range, torque_range, duration_s):
 
 
 @configclass
-class Force2StateNoiseCfg(NoiseCfg):
-    func = state_observation_noise
-    joint_position: float = .005  # rad
-    joint_velocity: float = .05  # rad/s
-    root_position: float = .002  # m
-    orientation: float = .005  # rad, maximum axis-angle magnitude
-    linear_velocity: float = .02  # m/s
-    angular_velocity: float = .02  # rad/s
-
-
-@configclass
 class Force2RandomizationEventsCfg:
     physics_material = EventTermCfg(func=mdp.randomize_rigid_body_material, mode='startup', params={
         'asset_cfg': SceneEntityCfg('robot', body_names='.*'),
-        'static_friction_range': (.55, .65), 'dynamic_friction_range': (.55, .65),
-        'restitution_range': (0., .02), 'num_buckets': 64, 'make_consistent': True,
+        'static_friction_range': (.3, .99), 'dynamic_friction_range': (.3, .99),
+        'restitution_range': (0., .5), 'num_buckets': 64, 'make_consistent': True,
     })
     model_parameters = EventTermCfg(func=randomize_physics, mode='startup', params={
-        'mass_scale_range': (.97, 1.03), 'inertia_scale_range': (.95, 1.05), 'trunk_com_range': .003,
+        'mass_scale_range': (.97, 1.03), 'inertia_scale_range': (.95, 1.05), 'trunk_com_range': (.025, .05, .05),
         'joint_friction_range': (0., .005), 'armature_range': (0., .0005),
     })
     push_robot = EventTermCfg(func=push_velocity, mode='interval', interval_range_s=(4., 8.), params={
@@ -125,16 +113,19 @@ def configure_randomization(cfg):
     cfg.events = Force2RandomizationEventsCfg()
     cfg.actions.wbc_force.domain_randomization = True
     cfg.commands.motion.pose_range = {
-        'x': (-.005, .005), 'y': (-.005, .005), 'z': (0., .003),
-        'roll': (-.01, .01), 'pitch': (-.01, .01), 'yaw': (-.02, .02),
+        'x': (-.05, .05), 'y': (-.05, .05), 'z': (-.01, .01),
+        'roll': (-.1, .1), 'pitch': (-.1, .1), 'yaw': (-.2, .2),
     }
     cfg.commands.motion.velocity_range = {
-        'x': (-.03, .03), 'y': (-.03, .03), 'z': (-.01, .01),
-        'roll': (-.03, .03), 'pitch': (-.03, .03), 'yaw': (-.03, .03),
+        'x': (-.5, .5), 'y': (-.5, .5), 'z': (-.2, .2),
+        'roll': (-.52, .52), 'pitch': (-.52, .52), 'yaw': (-.78, .78),
     }
-    cfg.commands.motion.joint_position_range = (-.005, .005)
-    cfg.observations.policy.actual_state.noise = Force2StateNoiseCfg()
-    cfg.observations.policy.enable_corruption = True
+    cfg.commands.motion.joint_position_range = (-.1, .1)
+    cfg.actions.wbc_force.state_noise.enabled = True
+    # The action term owns the shared measurement; no second independent draw
+    # in ObservationManager. Critic and reward measurements remain clean.
+    cfg.observations.policy.actual_state.noise = None
+    cfg.observations.policy.enable_corruption = False
     for name, actuator in cfg.scene.robot.actuators.items():
         values = dict(vars(actuator))
         values.pop('class_type')

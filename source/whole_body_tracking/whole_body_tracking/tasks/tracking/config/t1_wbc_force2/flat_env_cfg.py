@@ -4,12 +4,12 @@ from isaaclab.managers import ObservationTermCfg, RewardTermCfg, TerminationTerm
 from ..t1_wbc_acc.flat_env_cfg import T1WBCACCEnvCfg, T1WBCACCEnvEvalCfg, T1WBCACCStandingEnvCfg
 from ..t1_wbc_acc.rewards import qp_failed
 from ..t1_wbc_acc.observations import actual_root_joint_state
-from .observations import reference_window, reference_momentum_window
+from .observations import reference_window, reference_momentum_window, estimated_root_joint_state
 from .wbc_force_action import WBCForceActionCfg
 from .motion import WBCForceTrainingMotion
 from .reward_terms import (
     MotionCompletionReward, SwingForcePenalty,
-    ForceActionChangePenalty, FalseZeroPenalty, ForceCapGapPenalty,
+    ForceActionChangePenalty, FalseZeroPenalty, GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
 )
 
@@ -30,12 +30,14 @@ class WBCForceRewardsCfg:
     # Like swing_force, sum with one-quarter the old mean weight doubles its cost.
     false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.1,
                               params={'clearance_start': .001, 'clearance_full': .005})
-    force_cap_gap = RewardTermCfg(func=ForceCapGapPenalty, weight=-.08)
+    # Track ground-relative XY velocity only where the reference requests contact.
+    grounded_corner_velocity = RewardTermCfg(func=GroundedCornerVelocityPenalty, weight=-.08,
+        params={'velocity_error_scale': .2, 'clearance_start': .001, 'clearance_full': .005})
     # Small quadratic preference for nominal PD: at the default +/-50% bounds,
     # this costs at most 0.5% of each surviving frame's completion credit.
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=-.02)
     # Split the former tracking penalty budget between geometry and balance.
-    # Sum standardized squared errors, then bound each cost with 1-exp(-error).
+    # Bound each sole corner / COM component separately, then average.
     sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.25, params={'error_scale': .05})
     com_tracking = RewardTermCfg(func=COMTrackingPenalty, weight=-.25,
                                 params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5})
@@ -59,6 +61,7 @@ def configure_wbc_force(cfg):
                                                 history_length=5, flatten_history_dim=True)
         group.reference_momentum = ObservationTermCfg(func=reference_momentum_window,
             params={'offsets': (0, 1, 3, 5, 10)}, history_length=0)
+    cfg.observations.policy.actual_state.func = estimated_root_joint_state
     cfg.rewards = WBCForceRewardsCfg()
     # Contact-cap learning prioritizes balance and feasible motion. Limb-height
     # tracking error alone is not a failure; retain the coarse torso guards.
@@ -85,7 +88,7 @@ class T1WBCForceEnvCfg(T1WBCACCEnvCfg):
 
 @configclass
 class T1WBCForceRandomizedEnvCfg(T1WBCForceEnvCfg):
-    """Small physical, reset, sensor and latency variations for robust FORCE2 training."""
+    """Baseline physical/reset DR, mild pushes and shared moderate sensor errors."""
 
     def __post_init__(self):
         super().__post_init__()

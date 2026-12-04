@@ -21,11 +21,15 @@ parser.add_argument('--checkpoint', required=True, type=Path)
 parser.add_argument('--motion_file', required=True, type=Path)
 parser.add_argument('--output', required=True, type=Path)
 parser.add_argument('--seed', type=int, default=42)
+parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none',
+                    help='Share moderate sensor readings between actor and QP; physics remains nominal.')
 parser.add_argument('--manual_labels', type=Path, help='Archived annotations.npz raw caps; checkpoint supplies configuration only.')
 parser.add_argument('--posture_kp', type=float, help='Explicit evaluation-only posture position gain.')
 parser.add_argument('--posture_kd', type=float, help='Explicit evaluation-only posture velocity gain.')
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
+if args.state_noise != 'none' and 'LEGACY' in args.task:
+    parser.error('Shared state noise requires FORCE/FORCE2, not archived LEGACY tasks')
 controller_overrides = {key: value for key, value in (
     ('posture_position_gain', args.posture_kp), ('posture_velocity_gain', args.posture_kd)) if value is not None}
 if any(not math.isfinite(value) or value <= 0 for value in controller_overrides.values()):
@@ -70,6 +74,8 @@ def normalized(value):
 
 def configure_nominal_evaluation(cfg):
     """Remove training randomization regardless of the registered task name."""
+    if hasattr(cfg.actions.wbc_force, 'state_noise'):
+        cfg.actions.wbc_force.state_noise.enabled = False
     if not getattr(cfg.actions.wbc_force, 'domain_randomization', False):
         return
     nominal = load_cfg_from_registry('Tracking-WBC-FORCE2-T1-v0', 'env_cfg_entry_point')
@@ -85,12 +91,25 @@ def configure_nominal_evaluation(cfg):
 
 
 def configure_checkpoint_observations(cfg, saved):
-    """Restore pre-momentum checkpoints while rejecting all other input drift."""
+    """Check layout compatibility; evaluation explicitly controls sensor noise."""
     removals = []
     for name in ('policy', 'critic'):
         group = getattr(cfg.observations, name)
         expected = normalized(saved['observations'][name])
         actual = normalized(group.to_dict())
+        # The shared sensor reader preserves the old 59-value joint/root layout.
+        # Only its source/noise changes; allow this known migration, keeping all
+        # reference fields, histories, scales and network dimensions checked.
+        sensor = actual.get('actual_state', {})
+        old_sensor = expected.get('actual_state', {})
+        shared_reader = ('whole_body_tracking.tasks.tracking.config.t1_wbc_force2.observations:'
+                         'estimated_root_joint_state')
+        old_reader = 'whole_body_tracking.tasks.tracking.config.t1_wbc_acc.observations:actual_root_joint_state'
+        if (name == 'policy' and sensor.get('func') == shared_reader
+                and old_sensor.get('func') in (old_reader, shared_reader)):
+            sensor['func'] = old_sensor['func']
+            sensor['noise'] = old_sensor.get('noise')
+            actual['enable_corruption'] = expected.get('enable_corruption')
         # Momentum was appended as an optional input block. Older networks
         # must receive their original inputs, without padding or truncation.
         if 'reference_momentum' not in expected and 'reference_momentum' in actual:
@@ -159,6 +178,8 @@ def main():
         agent_config[key] = saved_agent[key]
     # Verify training observations above before switching to the nominal benchmark.
     configure_nominal_evaluation(cfg)
+    if hasattr(cfg.actions.wbc_force, 'state_noise'):
+        cfg.actions.wbc_force.state_noise.enabled = args.state_noise == 'moderate'
     cfg.seed = args.seed
     cfg.sim.device = args.device
     cfg.scene.num_envs = 1
@@ -207,12 +228,16 @@ def main():
                 if frame != step:
                     raise RuntimeError(f'Reference skipped/wrapped: expected {step}, got {frame}')
                 state = term._states()
+                controller_state = term._controller_state()
                 chosen = policy(obs) if manual_actions is None else manual_actions[frame:frame+1]
                 if not torch.isfinite(chosen).all() or not torch.isfinite(obs).all():
                     raise RuntimeError('Nonfinite policy input/output')
                 rec = dict(frame=frame, raw_action=array(chosen[0]),
                            cap=array(decode_force_values(chosen).reshape(-1, 2, 4)[0]),
                            actual_q=array(state['q'][0]), reference_q=array(term.references['q'][frame]),
+                           actual_v=array(state['v'][0]), controller_q=array(controller_state['q'][0]),
+                           controller_v=array(controller_state['v'][0]), actual_com=array(state['com'][0]),
+                           reference_com=array(term.references['com'][frame]),
                            pre_ground_force=array(term._gpu_ground_forces()[0]),
                            body_contact_force=array(base.scene.sensors['contact_forces'].data.net_forces_w[0]))
                 for field in ('position', 'rotation', 'velocity'):
@@ -239,7 +264,10 @@ def main():
     finally:
         metadata = dict(task=task, training_observations_match=True,
             domain_randomization_training=bool(normalized(saved['actions']['wbc_force'].get('domain_randomization', False))),
-            domain_randomization_evaluation=False,
+            domain_randomization_evaluation=args.state_noise != 'none', physics_randomization_evaluation=False,
+            state_noise_mode=args.state_noise,
+            state_noise_evaluation=(normalized(cfg.actions.wbc_force.state_noise.to_dict())
+                if hasattr(cfg.actions.wbc_force, 'state_noise') else None),
             checkpoint=str(checkpoint), checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
             motion_file=str(args.motion_file.resolve()), motion_sha256=hashlib.sha256(args.motion_file.read_bytes()).hexdigest(),
             expected_frames=frame_count, attempted_frames=len(records), completed=completed,
