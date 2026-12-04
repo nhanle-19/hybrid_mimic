@@ -22,7 +22,11 @@ class WBCForceActionsCfg:
 @configclass
 class WBCForceRewardsCfg:
     # All terms share 100 / reference_frame_count scaling per policy step.
-    motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1.)
+    # Success reporting requires completion, physical lift and positional tracking.
+    # These criteria do not change the per-frame completion reward or termination.
+    motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1., params={
+        'success_fraction': .9, 'lift_clearance': .005, 'lift_force_max': 5.,
+        'com_error_max': .05, 'sole_error_max': .05})
     # Stronger small-cap cost plus an exact-zero incentive during full swing.
     # The blend preserves the previous maximum cost per corner.
     swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.125,

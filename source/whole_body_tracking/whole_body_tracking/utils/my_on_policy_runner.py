@@ -149,10 +149,27 @@ class MotionOnPolicyRunner(OnPolicyRunner):
             value = values.get('WBCForce/'+name)
             return 'n/a' if value is None else f'{value:.{digits}f}{suffix}'
 
-        print('  FORCE: full-motion success '+number('FullMotion/success_percent', '%')
-              +' ('+number('FullMotion/episode_count', digits=0)+' episodes), suffix success '
-              +number('Episode/suffix_success_percent', '%')+', mean start '
-              +number('Episode/start_phase_percent', '%')+' into clip')
+        fraction = getattr(self.env.unwrapped, '_wbc_force_success_fraction', None)
+        if fraction is not None:
+            print('  FORCE: full-motion completion '+number('FullMotion/completion_percent', '%')
+                  +' ('+number('FullMotion/episode_count', digits=0)+' episodes), success '
+                  +number('FullMotion/success_percent', '%')+' ('
+                  +number('FullMotion/success_eligible_count', digits=0)+' swing attempts; lift & tracking >= '
+                  +f'{fraction*100:g}%)')
+            print('  Suffix: completion '+number('Episode/suffix_completion_percent', '%')+', success '
+                  +number('Episode/suffix_success_percent', '%')+' ('
+                  +number('Episode/success_eligible_count', digits=0)+' swing attempts; '
+                  +number('Episode/no_swing_count', digits=0)+' without swing), mean start '
+                  +number('Episode/start_phase_percent', '%')+' into clip')
+            print('  Actual swing lift L/R: '+number('Contact/left_swing_actual_lift_percent', '%')+' / '
+                  +number('Contact/right_swing_actual_lift_percent', '%')+'; tracking within tolerance: '
+                  +number('Tracking/within_success_tolerance_percent', '%'))
+        else:
+            # Archived FORCE metrics called clip completion "success".
+            print('  FORCE: full-motion completion '+number('FullMotion/success_percent', '%')
+                  +' ('+number('FullMotion/episode_count', digits=0)+' episodes), suffix completion '
+                  +number('Episode/suffix_success_percent', '%')+', mean start '
+                  +number('Episode/start_phase_percent', '%')+' into clip')
         print('  Swing zero cap L/R: '+number('Contact/left_swing_zero_cap_percent', '%')+' / '
               +number('Contact/right_swing_zero_cap_percent', '%')+'; swing mean cap L/R: '
               +number('Contact/left_swing_cap_mean', digits=3)+' / '+number('Contact/right_swing_cap_mean', digits=3))

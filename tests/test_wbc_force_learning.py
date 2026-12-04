@@ -111,7 +111,8 @@ def test_force_reset_executes_requested_start_before_advancing():
     assert command.time_steps.tolist() == [1, 101, 7]
 
 
-def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys):
+@pytest.mark.parametrize('strict_success', [False, True])
+def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys, strict_success):
     tree = ast.parse((SOURCE/'utils/my_on_policy_runner.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MotionOnPolicyRunner')
     cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'log']
@@ -126,6 +127,14 @@ def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys):
     metrics = learning.ForceMetrics()
     metrics.mean('Episode/suffix_success_percent', torch.tensor([100., 100., 0.]))
     runner.env = NS(unwrapped=NS(_wbc_force_metrics=metrics))
+    if strict_success:
+        runner.env.unwrapped._wbc_force_success_fraction = .9
+        metrics.mean('FullMotion/completion_percent', torch.tensor([100.]))
+        metrics.mean('FullMotion/success_percent', torch.tensor([0.]))
+        metrics.count('FullMotion/episode_count', torch.tensor([1]))
+        metrics.count('FullMotion/success_eligible_count', torch.tensor([1]))
+        metrics.mean('Contact/left_swing_actual_lift_percent', torch.tensor([95.]))
+        metrics.mean('Contact/right_swing_actual_lift_percent', torch.tensor([92.]))
     runner.alg = NS(policy=NS(std=torch.tensor([1., 2.])))
     written = {}
     runner.writer = NS(add_scalar=lambda name, value, iteration: written.update({name: value}))
@@ -136,7 +145,14 @@ def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys):
     assert written['WBCForce/Policy/right_noise_std'] == 2.
     assert runner.forwarded['ep_infos'] == []
     assert locs['ep_infos'] is infos
-    assert 'n/a' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'n/a' in output
+    if strict_success:
+        assert 'full-motion completion 100.0% (1 episodes), success 0.0%' in output
+        assert '1 swing attempts; lift & tracking >= 90%' in output
+        assert 'Actual swing lift L/R: 95.0% / 92.0%' in output
+    else:
+        assert 'suffix completion 66.7%' in output
     del runner.env.unwrapped._wbc_force_metrics
     runner.log(locs)
     assert runner.forwarded is locs

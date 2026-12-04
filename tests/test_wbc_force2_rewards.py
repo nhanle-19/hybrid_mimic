@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 import torch
 
@@ -51,10 +52,13 @@ def make_env(frames=10, dt=.02, steps=(0, 0)):
                com_local=torch.tensor([[.1, .2, 0.], [.05, 0., 0.], [0., .03, 0.]], dtype=dtype),
                inertia=torch.diag_embed(torch.tensor([[.1, .2, .3], [.02, .03, .04], [.03, .04, .05]], dtype=dtype)))
     action = NS(dynamics=model, cfg=NS(controller=NS(ground_height=0.)))
+    sensors = {f'{side}_foot_ground_contact': NS(data=NS(force_matrix_w=torch.zeros(count, 1, 1, 3, dtype=dtype)))
+               for side in ('left', 'right')}
     return NS(num_envs=count, device='cpu', step_dt=dt,
               command_manager=NS(get_term=lambda _: command),
               action_manager=NS(get_term=lambda _: action, action=torch.zeros(count, 8)),
-              scene=NS(env_origins=origins), termination_manager=NS(terminated=torch.zeros(count, dtype=torch.bool)))
+              scene=NS(env_origins=origins, sensors=sensors),
+              termination_manager=NS(terminated=torch.zeros(count, dtype=torch.bool), active_terms=[]))
 
 
 def term_cfg(scale=.05):
@@ -75,6 +79,51 @@ def swing_env(clearance, caps, action_dim=8):
         env.action_manager.action = torch.cat((env.action_manager.action,
                                                torch.full((env.num_envs, 2), 100.)), -1)
     return env
+
+
+def load_with_floor_padding(env, tmp_path, lengths, offsets):
+    """Exercise NPZ loading through the same motion library as training."""
+    from test_motion_library import library
+    command = env.command_manager.get_term('motion')
+    motion = command.motion
+    start = 0
+    for i, (length, offset) in enumerate(zip(lengths, offsets)):
+        end = start+length
+        fields = {key: getattr(motion, '_'+key)[start:end].numpy().copy() for key in
+                  ('body_pos_w', 'body_quat_w', 'body_lin_vel_w', 'body_ang_vel_w')}
+        fields['body_pos_w'][..., 2] += offset
+        np.savez(tmp_path/f'{i}.npz', fps=50., joint_pos=np.zeros((length, 2)),
+                 joint_vel=np.zeros((length, 2)), joint_names=['a', 'b'],
+                 body_names=command.robot.body_names, constant_floor_lift_m=offset, **fields)
+        start = end
+    command.motion = library.MotionLibrary(tmp_path)
+    return command.motion
+
+
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_export_padding_is_removed_consistently_from_contact_rewards(rewards, reward_config, tmp_path, action_dim):
+    env = make_env(frames=6, steps=tuple(range(6)))
+    command = env.command_manager.get_term('motion')
+    ground = .2
+    env.action_manager.get_term('wbc_force').cfg.controller.ground_height = ground
+    command.motion._body_pos_w[..., 2] += ground
+    command.motion._body_pos_w[:, 2, 2] += torch.tensor([0., .003, .012]*2)
+    motion = load_with_floor_padding(env, tmp_path, [3, 3], [.003, .006])
+    poses = motion._body_pos_w.clone()
+    env.action_manager.action = torch.full((6, action_dim), 40.)
+    swing = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    false_zero = rewards.FalseZeroPenalty(reward_config.false_zero, env)
+    velocity = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
+    # Identical stance/transition/lift phases in two clips must have the same
+    # supervision despite different guards (including one exceeding 5 mm).
+    torch.testing.assert_close(swing(env)/swing.scale, torch.tensor([0., 1.5, 4.]*2), atol=1e-5, rtol=1e-5)
+    env.action_manager.action.fill_(-40.)
+    torch.testing.assert_close(false_zero(env)/false_zero.scale, torch.tensor([8., 6., 4.]*2), atol=1e-5, rtol=1e-5)
+    command.robot.data.body_link_lin_vel_w[:, 2, 0] = .2
+    torch.testing.assert_close(velocity(env)/velocity.scale,
+                               torch.tensor([.5, 1/3, 0.]*2, dtype=torch.float64), atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(motion._body_pos_w, poses)
+    assert rewards._reference_clearance(env)[2] == ground
 
 
 @pytest.mark.parametrize('action_dim', [8, 10])
@@ -518,6 +567,8 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.com_tracking.params == {
         'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5}
     assert config.motion_completion.weight == 1.
+    assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
+        'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
     assert config.swing_force.weight == -.125
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}

@@ -17,11 +17,30 @@ library = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(library)
 
 
-def write_clip(path, frames, value=0., fps=50., names=('a', 'b')):
+def write_clip(path, frames, value=0., fps=50., names=('a', 'b'), **metadata):
     np.savez(path, fps=fps, joint_pos=np.full((frames, 2), value), joint_vel=np.zeros((frames, 2)),
              body_pos_w=np.zeros((frames, 2, 3)), body_quat_w=np.tile([1., 0., 0., 0.], (frames, 2, 1)),
              body_lin_vel_w=np.zeros((frames, 2, 3)), body_ang_vel_w=np.zeros((frames, 2, 3)),
-             joint_names=np.asarray(names), body_names=np.asarray(['left_foot_link', 'right_foot_link']))
+             joint_names=np.asarray(names), body_names=np.asarray(['left_foot_link', 'right_foot_link']), **metadata)
+
+
+def test_floor_padding_is_per_clip_metadata_with_legacy_zero_default(tmp_path):
+    write_clip(tmp_path/'a.npz', 2, constant_floor_lift_m=.003)
+    write_clip(tmp_path/'b.npz', 3, constant_floor_lift_m=.006)
+    write_clip(tmp_path/'c.npz', 1)
+    motion = library.MotionLibrary(tmp_path)
+    torch.testing.assert_close(motion.clip_floor_lift_m[motion.frame_clip_ids],
+                               torch.tensor([.003, .003, .006, .006, .006, 0.]))
+    assert torch.count_nonzero(motion._body_pos_w) == 0
+    single = library.MotionLibrary(tmp_path/'b.npz')
+    torch.testing.assert_close(single.clip_floor_lift_m, torch.tensor([.006]))
+
+
+@pytest.mark.parametrize('offset', [-.001, np.nan, np.inf, [.003], [.003, .006]])
+def test_invalid_floor_padding_is_rejected(tmp_path, offset):
+    write_clip(tmp_path/'a.npz', 2, constant_floor_lift_m=offset)
+    with pytest.raises(ValueError, match='constant_floor_lift_m'):
+        library.MotionLibrary(tmp_path)
 
 
 def test_library_preserves_clip_boundaries_and_clamps_lookahead(tmp_path):

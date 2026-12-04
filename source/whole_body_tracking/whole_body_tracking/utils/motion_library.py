@@ -13,7 +13,7 @@ class MotionLibrary:
             raise FileNotFoundError(f'No motion NPZ files found: {source}')
         fields = ('joint_pos', 'joint_vel', 'body_pos_w', 'body_quat_w',
                   'body_lin_vel_w', 'body_ang_vel_w')
-        chunks, lengths, names = [], [], None
+        chunks, lengths, floor_lifts, names = [], [], [], None
         fps = None
         for path in paths:
             with np.load(path, allow_pickle=False) as archive:
@@ -21,6 +21,9 @@ class MotionLibrary:
                 if not np.isfinite(rate) or rate <= 0 or (fps is not None and not np.isclose(rate, fps)):
                     raise ValueError(f'Motion frame rates must be positive and match: {path}')
                 fps = rate
+                floor_lift = np.asarray(archive.get('constant_floor_lift_m', 0.), dtype=np.float64)
+                if floor_lift.ndim != 0 or not np.isfinite(floor_lift) or floor_lift < 0:
+                    raise ValueError(f'constant_floor_lift_m must be a finite nonnegative scalar: {path}')
                 values = {key: archive[key] for key in fields}
                 length = len(values['joint_pos'])
                 if length < 1 or any(len(a) != length or not np.isfinite(a).all() for a in values.values()):
@@ -36,12 +39,16 @@ class MotionLibrary:
                     names = ordering
                 chunks.append(values)
                 lengths.append(length)
+                floor_lifts.append(float(floor_lift))
         self.fps = np.asarray(fps)
         for key in fields:
             setattr(self, '_'+key if key.startswith('body_') else key,
                     torch.as_tensor(np.concatenate([c[key] for c in chunks]), dtype=torch.float32, device=device))
         self.clip_paths = [str(p.resolve()) for p in paths]
         self.clip_names = [p.stem for p in paths]
+        # Exported padding is metadata for reference contact labels, not a pose edit.
+        # Older motions without the field keep their original contact heights.
+        self.clip_floor_lift_m = torch.tensor(floor_lifts, dtype=torch.float32, device=device)
         self.clip_lengths = torch.tensor(lengths, dtype=torch.long, device=device)
         self.clip_ends = self.clip_lengths.cumsum(0)
         self.clip_starts = self.clip_ends-self.clip_lengths

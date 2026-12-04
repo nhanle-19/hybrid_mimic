@@ -23,7 +23,7 @@ def _metrics(env):
 
 
 def _reference_clearance(env):
-    """Cache collider-derived heights in the robot's full body ordering."""
+    """Cache reference contact heights with the exported floor padding removed."""
     if not hasattr(env, '_wbc_force_reference_clearance'):
         command = env.command_manager.get_term('motion')
         controller = env.action_manager.get_term('wbc_force').cfg.controller
@@ -33,6 +33,11 @@ def _reference_clearance(env):
         rotation = rotation_xyzw(motion._body_quat_w[:, body_ids][..., [1, 2, 3, 0]])
         vertices = sole_vertices(position.device, position.dtype) @ rotation.transpose(-1, -2)
         heights = vertices[..., 2]+position[..., None, 2]-controller.ground_height
+        floor_lift = getattr(motion, 'clip_floor_lift_m', None)
+        if floor_lift is not None:
+            # Correct every corner with its own clip's recorded uniform shift.
+            # Keep poses/tracking targets and actual clearance above ground intact.
+            heights = heights-floor_lift.to(heights)[motion.frame_clip_ids, None, None]
         # Reference geometry supplies reward weights only. For the eight-output
         # policy, a grounded heel must not label the elevated toe as contacting.
         heights = heights.flatten(1) if env.action_manager.action.shape[-1] in (8, 10) else heights.amin(-1)
@@ -53,6 +58,39 @@ def _clip_bounds(command):
     return torch.zeros_like(command.time_steps), torch.full_like(command.time_steps, command.motion.time_step_total)
 
 
+def _reference_tracking_geometry(env, command):
+    """Shared nominal-mass COM and COM-relative sole targets for reward/metrics."""
+    if not hasattr(env, '_wbc_force_tracking_geometry'):
+        model = env.action_manager.get_term('wbc_force').dynamics
+        names = command.robot.body_names
+        if set(names) != set(model.body_names):
+            raise ValueError('Sole-point COM tracking requires matching simulator and dynamics bodies')
+        order = [model.body_names.index(name) for name in names]
+        body_ids = [names.index(name) for name in FEET]
+        motion = command.motion
+        mass = model.mass[order].to(motion._body_pos_w)
+        weights = mass/mass.sum()
+        local_com = model.com_local[order].to(motion._body_pos_w)
+        rotation = rotation_xyzw(motion._body_quat_w[..., [1, 2, 3, 0]])
+        body_com = motion._body_pos_w+(rotation@local_com[..., None]).squeeze(-1)
+        com = (weights[None, :, None]*body_com).sum(1)
+        points = sole_vertices(motion._body_pos_w.device, motion._body_pos_w.dtype)
+        position = motion._body_pos_w[:, body_ids]-com[:, None]
+        relative = points@rotation[:, body_ids].transpose(-1, -2)+position[:, :, None]
+        env._wbc_force_tracking_geometry = body_ids, weights, com, points, relative
+    return env._wbc_force_tracking_geometry
+
+
+def _actual_tracking_geometry(env, command, body_ids, weights, points):
+    data = command.robot.data
+    body_com = data.body_com_pos_w-env.scene.env_origins[:, None]
+    com = (weights.to(body_com)[None, :, None]*body_com).sum(1)
+    position = data.body_link_pos_w[:, body_ids]-env.scene.env_origins[:, None]-com[:, None]
+    rotation = rotation_xyzw(data.body_link_quat_w[:, body_ids][..., [1, 2, 3, 0]])
+    relative = points.to(position)@rotation.transpose(-1, -2)+position[:, :, None]
+    return com, relative
+
+
 class _MotionScaledTerm(ManagerTermBase):
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -68,9 +106,26 @@ class _MotionScaledTerm(ManagerTermBase):
 
 
 class MotionCompletionReward(_MotionScaledTerm):
-    """Credit only newly executed frames, with no credit for skipped prefixes."""
+    """Credit new frames; report completion separately from lift/tracking success."""
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        for name, default in (('success_fraction', .9), ('lift_clearance', .005),
+                              ('lift_force_max', 5.), ('com_error_max', .05), ('sole_error_max', .05)):
+            value = cfg.params.get(name, default)
+            if not math.isfinite(value) or value <= 0 or (name == 'success_fraction' and value > 1):
+                raise ValueError(f'Invalid success criterion {name}')
+            setattr(self, name, value)
+        self.body_ids, self.mass_weights, self.reference_com, self.points, self.reference_points = (
+            _reference_tracking_geometry(env, self.command))
+        clearance, _, self.ground_height = _reference_clearance(env)
+        reference = clearance.reshape(-1, 2, 4).amin(-1) if clearance.shape[-1] == 8 else clearance
+        swing = reference >= .005
+        self.swing_prefix = torch.cat((torch.zeros_like(swing[:1], dtype=torch.long), swing.long().cumsum(0)))
+        self.requested_swing_steps = torch.zeros((env.num_envs, 2), dtype=torch.long, device=env.device)
+        self.good_lift_steps = torch.zeros_like(self.requested_swing_steps)
+        self.good_tracking_steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        self.observed_steps = torch.zeros_like(self.good_tracking_steps)
+        env._wbc_force_success_fraction = self.success_fraction
         self.last_frame = torch.full((env.num_envs,), -1, dtype=torch.long, device=env.device)
         self.completed_frames = torch.zeros_like(self.last_frame)
         self.start_frame = torch.full_like(self.last_frame, -1)
@@ -82,7 +137,8 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.zero_swing_steps = torch.zeros((env.num_envs, 2), dtype=torch.long, device=env.device)
         self.metrics = _metrics(env)
 
-    def __call__(self, env, command_name='motion'):
+    def __call__(self, env, command_name='motion', success_fraction=.9, lift_clearance=.005,
+                 lift_force_max=5., com_error_max=.05, sole_error_max=.05):
         frame = self.command.time_steps
         starts, lengths = _clip_bounds(self.command)
         local_frame = frame-starts
@@ -90,6 +146,7 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.start_frame[first] = local_frame[first]
         self.episode_clip_start[first] = starts[first]
         self.episode_clip_length[first] = lengths[first]
+        self.requested_swing_steps[first] = self.swing_prefix[(starts+lengths)[first]]-self.swing_prefix[frame[first]]
         if hasattr(self.command.motion, 'frame_clip_ids'):
             self.episode_clip_id[first] = self.command.motion.frame_clip_ids[frame[first]]
         self.metrics.count('Sampling/start_count', first)
@@ -101,10 +158,10 @@ class MotionCompletionReward(_MotionScaledTerm):
         credited = new_frame & ~env.termination_manager.terminated
         self.completed_frames += credited.long()
         self.last_frame.copy_(torch.maximum(self.last_frame, frame))
-        self._record_step_metrics(env, frame, first, credited)
+        self._record_step_metrics(env, frame, first, credited, new_frame)
         return credited.float()*self.scale
 
-    def _record_step_metrics(self, env, frame, first, credited):
+    def _record_step_metrics(self, env, frame, first, credited, new_frame):
         reference = _reference_clearance(env)[0][frame]
         caps = decode_force_values(env.action_manager.action)
         if caps.shape[-1] == 8:
@@ -118,6 +175,15 @@ class MotionCompletionReward(_MotionScaledTerm):
             reference = reference.reshape(-1, 2, 4).amin(-1)
             caps = caps.reshape(-1, 2, 4).mean(-1)
         self.metrics.mean('Caps/both_zero_percent', (caps == 0).all(-1).float()*100.)
+        com, points = _actual_tracking_geometry(env, self.command, self.body_ids, self.mass_weights, self.points)
+        clearance = (points[..., 2]+com[:, None, None, 2]-self.ground_height).amin(-1)
+        com_error = (com-self.reference_com[frame]).norm(dim=-1)
+        sole_error = (points-self.reference_points[frame]).norm(dim=-1).amax((1, 2))
+        tracking = (com_error <= self.com_error_max) & (sole_error <= self.sole_error_max)
+        self.good_tracking_steps += (tracking & new_frame).long()
+        self.observed_steps += new_frame.long()
+        self.metrics.mean('Tracking/within_success_tolerance_percent', tracking.float()*100., new_frame)
+        self.metrics.mean('Tracking/max_sole_corner_error_m', sole_error, new_frame)
         for i, side in enumerate(('left', 'right')):
             swing, stance = reference[:, i] >= .005, reference[:, i] <= .001
             zero = (caps[:, i] == 0).float()*100.
@@ -131,10 +197,12 @@ class MotionCompletionReward(_MotionScaledTerm):
             ended = (self.zero_swing_steps[:, i] > 0) & ~holding
             self.metrics.mean(f'Contact/{side}_zero_hold_ms', self.zero_swing_steps[:, i].float()*env.step_dt*1000., ended)
             self.zero_swing_steps[:, i] = torch.where(holding, self.zero_swing_steps[:, i]+1, 0)
-            if hasattr(env.scene, 'sensors'):
-                sensor = env.scene.sensors[f'{side}_foot_ground_contact']
-                fz = sensor.data.force_matrix_w[:, 0, 0, 2]
-                self.metrics.mean(f'Contact/{side}_swing_measured_fz_N', fz, swing)
+            sensor = env.scene.sensors[f'{side}_foot_ground_contact']
+            fz = sensor.data.force_matrix_w[:, 0, 0, 2]
+            lift = (clearance[:, i] >= self.lift_clearance) & (fz.abs() <= self.lift_force_max)
+            self.good_lift_steps[:, i] += (lift & swing & new_frame).long()
+            self.metrics.mean(f'Contact/{side}_swing_measured_fz_N', fz, swing)
+            self.metrics.mean(f'Contact/{side}_swing_actual_lift_percent', lift.float()*100., swing & new_frame)
             self.metrics.mean(f'Caps/{side}_stance_zero_percent', zero, stance)
             self.metrics.mean(f'Caps/{side}_mean', caps[:, i])
             self.metrics.mean(f'Caps/{side}_absolute_change', (caps[:, i]-self.previous_caps[:, i]).abs(), ~first)
@@ -152,26 +220,45 @@ class MotionCompletionReward(_MotionScaledTerm):
         lengths = self.episode_clip_length[ids]
         valid = start >= 0
         failed = self._env.termination_manager.terminated[ids]
-        success = (self.last_frame[ids] >= self.episode_clip_start[ids]+lengths-1) & ~failed
+        complete = (self.last_frame[ids] >= self.episode_clip_start[ids]+lengths-1) & ~failed
         full = valid & (start == 0)
         available = (lengths-start).clamp_min(1)
+        requested = self.requested_swing_steps[ids]
+        has_swing = requested.sum(-1) > 0
+        # Expected reference samples include the entire attempted suffix. Missing
+        # or repeated frames cannot improve quality fractions. Judge each foot.
+        lift_ok = (self.good_lift_steps[ids].double() >= self.success_fraction*requested.double()).all(-1)
+        tracking_ok = self.good_tracking_steps[ids].double() >= self.success_fraction*available.double()
+        complete &= self.observed_steps[ids] == available
+        success = complete & lift_ok & tracking_ok
+        eligible = valid & has_swing
         self.metrics.count('Episode/count', valid)
         self.metrics.mean('Episode/start_phase_percent', start.float()*100./lengths, valid)
         self.metrics.mean('Episode/available_suffix_steps', available.float(), valid)
         self.metrics.mean('Episode/executed_clip_percent', completed.float()*100./lengths, valid)
         self.metrics.mean('Episode/suffix_completed_percent', completed.float()*100./available, valid)
-        self.metrics.mean('Episode/suffix_success_percent', success.float()*100., valid)
+        self.metrics.mean('Episode/suffix_completion_percent', complete.float()*100., valid)
+        self.metrics.mean('Episode/suffix_success_percent', success.float()*100., eligible)
+        self.metrics.count('Episode/success_eligible_count', eligible)
+        self.metrics.count('Episode/no_swing_count', valid & ~has_swing)
+        self.metrics.mean('Episode/tracking_good_percent', self.good_tracking_steps[ids].float()*100./available, valid)
         self.metrics.mean('Episode/failure_percent', failed.float()*100., valid)
         self.metrics.count('FullMotion/episode_count', full)
+        self.metrics.count('FullMotion/success_eligible_count', full & has_swing)
+        self.metrics.count('FullMotion/no_swing_count', full & ~has_swing)
         self.metrics.mean('FullMotion/completed_percent', completed.float()*100./lengths, full)
-        self.metrics.mean('FullMotion/success_percent', success.float()*100., full)
+        self.metrics.mean('FullMotion/completion_percent', complete.float()*100., full)
+        self.metrics.mean('FullMotion/success_percent', success.float()*100., full & has_swing)
         # One curve per clip: successful frame-zero-to-end training episodes.
         # Counts remain internal to the weighted mean, including across GPUs.
         for clip, name in self._clip_names():
             selected = full & (self.episode_clip_id[ids] == clip)
-            self.metrics.mean(f'Motion/{name}/full_success_percent', success.float()*100., selected)
+            self.metrics.mean(f'Motion/{name}/full_completion_percent', complete.float()*100., selected)
+            self.metrics.mean(f'Motion/{name}/full_success_percent', success.float()*100., selected & has_swing)
         manager = self._env.termination_manager
         for i, side in enumerate(('left', 'right')):
+            self.metrics.mean(f'Episode/{side}_swing_actual_lift_percent',
+                self.good_lift_steps[ids, i].float()*100./requested[:, i].clamp_min(1), valid & (requested[:, i] > 0))
             hold = self.zero_swing_steps[ids, i]
             self.metrics.mean(f'Contact/{side}_zero_hold_ms', hold.float()*self._env.step_dt*1000., hold > 0)
         for name in ('anchor_pos', 'anchor_ori', 'qp_infeasible'):
@@ -181,6 +268,10 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.completed_frames[ids] = 0
         self.start_frame[ids] = -1
         self.zero_swing_steps[ids] = 0
+        self.requested_swing_steps[ids] = 0
+        self.good_lift_steps[ids] = 0
+        self.good_tracking_steps[ids] = 0
+        self.observed_steps[ids] = 0
 
 
 class SwingForcePenalty(_MotionScaledTerm):
@@ -286,32 +377,12 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
     """
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
-        model = env.action_manager.get_term('wbc_force').dynamics
-        body_names = self.command.robot.body_names
-        if set(body_names) != set(model.body_names):
-            raise ValueError('Sole-point COM tracking requires matching simulator and dynamics bodies')
-        order = [model.body_names.index(name) for name in body_names]
-        self.body_ids = [body_names.index(name) for name in FEET]
-        motion = self.command.motion
-        mass = model.mass[order].to(motion._body_pos_w)
-        self.mass_weights = mass/mass.sum()
-        local_com = model.com_local[order].to(motion._body_pos_w)
-        body_rotation = rotation_xyzw(motion._body_quat_w[..., [1, 2, 3, 0]])
-        reference_body_com = motion._body_pos_w+(body_rotation@local_com[..., None]).squeeze(-1)
-        self.reference_com = (self.mass_weights[None, :, None]*reference_body_com).sum(1)
-        self.points = sole_vertices(motion._body_pos_w.device, motion._body_pos_w.dtype)
-        position = motion._body_pos_w[:, self.body_ids]-self.reference_com[:, None]
-        rotation = body_rotation[:, self.body_ids]
-        self.reference_points = self.points@rotation.transpose(-1, -2)+position[:, :, None]
+        self.body_ids, self.mass_weights, self.reference_com, self.points, self.reference_points = (
+            _reference_tracking_geometry(env, self.command))
 
     def __call__(self, env, command_name='motion', error_scale=.05):
         # Rewards run after physics, before command advancement and reset.
-        data = self.command.robot.data
-        body_com = data.body_com_pos_w-env.scene.env_origins[:, None]
-        actual_com = (self.mass_weights.to(body_com)[None, :, None]*body_com).sum(1)
-        position = data.body_link_pos_w[:, self.body_ids]-env.scene.env_origins[:, None]-actual_com[:, None]
-        rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
-        actual_points = self.points.to(position)@rotation.transpose(-1, -2)+position[:, :, None]
+        _, actual_points = _actual_tracking_geometry(env, self.command, self.body_ids, self.mass_weights, self.points)
         squared_error = (actual_points-self.reference_points[self.command.time_steps]).square().sum(-1)
         corner_penalty = -torch.expm1(-squared_error/self.error_scale**2)
         penalty = corner_penalty.mean((1, 2))

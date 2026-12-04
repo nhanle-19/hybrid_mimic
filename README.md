@@ -544,9 +544,43 @@ python scripts/rsl_rl/train.py \
 equal probability, then samples its phase adaptively; 20% of starts are at that
 clip's frame zero. Each episode ends at its own clip boundary. Reference
 lookahead, derivative calculations, unloading lead-in and 100-point reward
-normalization remain within that clip. Each clip has one metric,
-`WBCForce/Motion/<clip_name>/full_success_percent`: success among ended episodes
-that started at frame zero. It is omitted for rollouts with no eligible episodes.
+normalization remain within that clip. Each clip reports
+`WBCForce/Motion/<clip_name>/full_completion_percent` and `full_success_percent`
+among ended episodes that started at frame zero. Completion requires executing
+the clip through its final frame without a termination failure. Success also
+requires **at least 90% physical lift for each foot during its requested swing**
+and **at least 90% of frames within the positional tracking tolerances**:
+
+- Requested swing: all four reference sole corners are at least 5 mm above ground
+  after subtracting that clip's recorded `constant_floor_lift_m` export padding.
+- Actual lift: all four actual corners are at least 5 mm above ground and the
+  magnitude of measured vertical foot-to-ground force is at most 5 N.
+- Tracking: whole-body COM XYZ error is at most 5 cm and **every** sole corner's
+  COM-relative XYZ position error is at most 5 cm in the same frame. This uses
+  the same nominal-mass COM and sole geometry as the tracking rewards. Absolute
+  COM error catches global drift; corner errors catch local foot misplacement.
+
+Force caps do not enter success. A physically lifted foot with positive caps
+can qualify; zero-cap rates remain separate contact-policy diagnostics. The
+tracking gate checks position, not joint angles or velocity tracking. The
+thresholds are configurable in `env.rewards.motion_completion.params`.
+These criteria change reporting, not rewards, termination or adaptive sampling.
+
+Full-motion and suffix completion are printed separately from success. Success
+denominators include failed attempts whose reference interval requests swing,
+even if they fail before reaching that swing. Episodes/suffixes with no requested
+swing are excluded from success, counted separately, and still reported under
+completion. Their lift rate is `n/a`, not 100%. A foot with no requested swing
+does not impose a lift requirement on the other foot. The 90% lift denominator
+is requested swing time, not total episode time or the number of lift events;
+the tracking denominator is the entire attempted reference interval.
+
+`WBCForce/FullMotion/completion_percent` retains the former completion measure;
+`WBCForce/FullMotion/success_percent` now applies both quality gates. Older logs
+used `success_percent` for completion alone and are not directly comparable.
+Console actual-lift and tracking percentages pool the latest rollout's samples,
+whereas episode success uses each ended attempt's accumulated history. Rates
+are omitted (`n/a`) when their denominator is empty.
 Sampling, contact, cap, and reward diagnostics are reported across all motions.
 The actor receives 576 values:
 59 current reference values, four future sole-corner frames of 48 values each,
@@ -563,6 +597,15 @@ privileged inputs and all ten previous actions. The eight FORCE reward terms
 are shared across clips: completion, swing force, action change, false zero,
 grounded-corner tangential velocity, gain deviation, sole-point position, and
 COM tracking. There is no force-gap, requested-force or excess-capacity penalty.
+
+FORCE reference contact heights subtract each NPZ's `constant_floor_lift_m`
+before applying the 1–5 mm swing ramp. The same corrected heights drive the
+extra nonzero-cap cost, false-zero penalty, grounded-corner velocity weights,
+contact diagnostics, and requested-swing denominators for success. Missing
+metadata defaults to zero. This correction changes contact labels only;
+reference poses, tracking targets, and actual lift clearance above the physical
+floor retain their existing meaning. Restart training to load the correction;
+already-running processes and saved log values do not change.
 
 The swing-cap cost encourages the policy to remove unavailable support from the
 QP. With decoded corner cap `c_i` in `[0, 1]` and the existing smooth reference

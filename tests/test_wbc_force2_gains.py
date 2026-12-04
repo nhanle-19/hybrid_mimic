@@ -11,7 +11,7 @@ import torch
 
 from test_wbc_acc_gpu import cfg, threads, standing_state, action_modules, DEVICES
 from test_wbc_force_rewards import point_env, rewards as force_rewards
-from test_wbc_force2_rewards import rewards, reward_config
+from test_wbc_force2_rewards import rewards, reward_config, make_env as tracking_env
 from wbc_acc_torch_model import WBCACCTorchModel
 from wbc_acc_gpu_control import select_state
 from wbc_force_gpu_control import WBCCornerForceGPUQP, WBCCornerForcePDGPUQP, encode_force_capacities
@@ -88,7 +88,7 @@ def test_gain_actions_reach_physical_qp_and_match_independent_fixed_gain_solves(
 
 @pytest.mark.parametrize('frames,dt', [(10, .02), (200, .01)])
 def test_gain_penalty_is_relative_quadratic_and_clip_normalized(rewards, reward_config, gain_cfg, frames, dt):
-    env = point_env(frames=frames, count=4, dt=dt)
+    env = tracking_env(frames=frames, steps=(0, 0, 0, 0), dt=dt)
     env.action_manager.get_term('wbc_force').cfg.controller = gain_cfg
     env.action_manager.action = torch.zeros(4, 10, dtype=torch.float64)
     term = rewards.TrackingGainDeviationPenalty(
@@ -115,7 +115,7 @@ def test_gain_penalty_is_relative_quadratic_and_clip_normalized(rewards, reward_
 
 
 def test_all_contact_rewards_ignore_appended_gain_outputs(rewards):
-    env = point_env(count=2)
+    env = tracking_env()
     env.action_manager.action = torch.zeros(2, 10)
     terms = [cls(NS(params={}, weight=-.1), env) for cls in
              (rewards.SwingForcePenalty, rewards.FalseZeroPenalty,
