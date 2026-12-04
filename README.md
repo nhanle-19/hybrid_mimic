@@ -564,6 +564,41 @@ are shared across clips: completion, swing force, action change, false zero,
 grounded-corner tangential velocity, gain deviation, sole-point position, and
 COM tracking. There is no force-gap, requested-force or excess-capacity penalty.
 
+The swing-cap cost encourages the policy to remove unavailable support from the
+QP. With decoded corner cap `c_i` in `[0, 1]` and the existing smooth reference
+swing weight `s_i` (1–5 mm), its default cost is:
+
+```text
+L_swing = sum_i(0.75 * s_i * c_i + 0.25 * full_swing_i * (c_i > 0))
+full_swing_i = (reference_corner_clearance_i >= 0.005 m)
+```
+
+Its weight remains **-0.125**, and its maximum cost per corner is unchanged.
+The linear part makes small remaining capacity more expensive than the former
+squared-cap cost. The nonzero part provides an additional reward improvement
+when a corner reaches exactly zero and can no longer supply QP force. It applies
+at full strength from 5 mm reference clearance, independent of actual lift
+height. The 1–5 mm reference clearance transition and optional unloading lead-in
+use only the gradual capacity term; lead-in remains disabled by default.
+Stance corners have no swing cost. This changes reward supervision, not the
+policy action mapping or QP contact masks.
+
+During full reference swing the cost has slope 0.75 for positive caps and an
+intentional 0.25 jump at zero. The existing action mapping gives zero a finite
+range of raw policy actions. PPO learns from sampled rewards rather than
+differentiating through this jump; the jump can still increase reward variance
+near the boundary, so learned contact stability requires training validation.
+
+`env.rewards.swing_force.params.capacity_exponent` defaults to `1.0` and
+`env.rewards.swing_force.params.nonzero_fraction` to `0.25`.
+The capacity term's coefficient is `1 - nonzero_fraction`. Setting the exponent
+and nonzero fraction to `2.0` and `0.0`,
+respectively, reproduces the previous squared swing-cap penalty. Logs separate
+`Reward/swing_cap_capacity_points_per_step` and
+`Reward/swing_cap_nonzero_points_per_step` and retain their existing summed
+`Reward/swing_cap_points_per_step`. Improved zero-cap rates require training;
+formula checks alone do not establish better tracking or contact selection.
+
 The sole-point position cost compares each actual corner relative to the
 actual whole-body COM against its reference corner relative to the reference
 COM, with both expressed in world axes. Apply the exponential to each corner's

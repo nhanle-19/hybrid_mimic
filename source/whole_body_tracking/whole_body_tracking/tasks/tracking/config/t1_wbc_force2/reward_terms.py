@@ -184,27 +184,47 @@ class MotionCompletionReward(_MotionScaledTerm):
 
 
 class SwingForcePenalty(_MotionScaledTerm):
-    """Sum squared capacity during reference swing and an unloading lead-in.
+    """Reduce swing capacity and reward removing each corner's support entirely.
 
     The reference supplies only a reward weight. Actual contact gating and the NN
     outputs sent to the QP are untouched. The corner policy uses each reference
     corner's clearance; legacy foot caps use the lowest collision vertex. Sum
     over capped units within each environment, preserving the batch dimension.
+    Blend a capacity cost with a nonzero-cap cost, retaining the original maximum
+    cost per corner. The latter applies only at full reference swing, never in
+    the clearance transition or optional unloading lead-in. PPO learns this
+    exact-zero preference from sampled rewards, as with the false-zero term.
     """
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        self.capacity_exponent = cfg.params.get('capacity_exponent', 1.)
+        self.nonzero_fraction = cfg.params.get('nonzero_fraction', .25)
+        if not math.isfinite(self.capacity_exponent) or self.capacity_exponent <= 0:
+            raise ValueError('Swing capacity_exponent must be finite and positive')
+        if not math.isfinite(self.nonzero_fraction) or not 0 <= self.nonzero_fraction <= 1:
+            raise ValueError('Swing nonzero_fraction must be finite and in [0, 1]')
         low = cfg.params.get('clearance_start', .001)
         high = cfg.params.get('clearance_full', .005)
         clearance = _reference_clearance(env)[0]
         self.swing_weight = swing_weights(clearance, low, high)
+        self.full_swing = clearance >= high
         slices = getattr(self.command.motion, 'clip_slices', [(0, self.frame_count)])
         self.unloading_weight = torch.cat([unloading_weights(self.swing_weight[start:end],
             cfg.params.get('unload_lead_time', 0.), env.step_dt) for start, end in slices])
 
-    def __call__(self, env, command_name='motion', clearance_start=.001, clearance_full=.005, unload_lead_time=0.):
+    def __call__(self, env, command_name='motion', clearance_start=.001, clearance_full=.005,
+                 unload_lead_time=0., capacity_exponent=1., nonzero_fraction=.25):
         caps = decode_force_values(env.action_manager.action)
-        value = (self.unloading_weight[self.command.time_steps]*caps.square()).sum(-1)*self.scale
-        _metrics(env).mean('Reward/swing_cap_points_per_step', value*env.step_dt*self.cfg.weight)
+        frames = self.command.time_steps
+        capacity = ((1.-self.nonzero_fraction)*self.unloading_weight[frames]
+                    *caps.pow(self.capacity_exponent)).sum(-1)*self.scale
+        nonzero = (self.nonzero_fraction*self.full_swing[frames]*(caps > 0)).sum(-1)*self.scale
+        value = capacity+nonzero
+        metrics = _metrics(env)
+        points = env.step_dt*self.cfg.weight
+        metrics.mean('Reward/swing_cap_capacity_points_per_step', capacity*points)
+        metrics.mean('Reward/swing_cap_nonzero_points_per_step', nonzero*points)
+        metrics.mean('Reward/swing_cap_points_per_step', value*points)
         return value
 
 

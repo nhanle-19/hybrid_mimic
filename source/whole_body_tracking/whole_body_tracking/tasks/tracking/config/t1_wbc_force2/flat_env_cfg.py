@@ -23,11 +23,13 @@ class WBCForceActionsCfg:
 class WBCForceRewardsCfg:
     # All terms share 100 / reference_frame_count scaling per policy step.
     motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1.)
-    # Sum over eight corners: one-quarter the old mean weight gives twice its cost.
+    # Stronger small-cap cost plus an exact-zero incentive during full swing.
+    # The blend preserves the previous maximum cost per corner.
     swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.125,
-                               params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.})
+        params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
+                'capacity_exponent': 1., 'nonzero_fraction': .25})
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.6)
-    # Like swing_force, sum with one-quarter the old mean weight doubles its cost.
+    # Sum over eight corners, retaining the existing false-zero cost.
     false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.1,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.

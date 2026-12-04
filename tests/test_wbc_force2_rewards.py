@@ -65,6 +65,126 @@ def velocity_cfg(scale=.2):
     return NS(params={'velocity_error_scale': scale}, weight=-.08)
 
 
+def swing_env(clearance, caps, action_dim=8):
+    from whole_body_tracking.utils.wbc_contact_mapping import encode_force_values
+    clearance = torch.as_tensor(clearance, dtype=torch.float64)
+    env = make_env(frames=len(clearance), steps=tuple(range(len(clearance))))
+    env._wbc_force_reference_clearance = (clearance, [2, 0], 0.)
+    env.action_manager.action = encode_force_values(torch.as_tensor(caps, dtype=torch.float64))
+    if action_dim == 10:
+        env.action_manager.action = torch.cat((env.action_manager.action,
+                                               torch.full((env.num_envs, 2), 100.)), -1)
+    return env
+
+
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_swing_penalizes_remaining_support_and_rewards_the_last_exact_zero(rewards, reward_config, action_dim):
+    caps = [[.08]*4+[0.]*4, [.08]+[0.]*7, [0.]*8, [1.]*8]
+    env = swing_env([[.04]*8]*4, caps, action_dim)
+    before = env.action_manager.action.clone()
+    term = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    # Each full-swing corner costs .75*c + .25*(c>0). One remaining corner
+    # still has an explicit cost; eight maximum caps retain the old bound 8.
+    expected = torch.tensor([1.24, .31, 0., 8.], dtype=torch.float64)
+    torch.testing.assert_close(term(env)/term.scale, expected)
+    torch.testing.assert_close(env.action_manager.action, before)
+    logs = rewards._metrics(env).drain()
+    assert logs['WBCForce/Reward/swing_cap_points_per_step'] == pytest.approx(
+        logs['WBCForce/Reward/swing_cap_capacity_points_per_step']
+        + logs['WBCForce/Reward/swing_cap_nonzero_points_per_step'])
+
+
+def test_swing_nonzero_incentive_is_full_strength_from_five_mm(rewards, reward_config):
+    env = swing_env([[h]*8 for h in (0., .001, .003, .005, .0175, .03, .3)], [[.08]*8]*7)
+    term = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    # Stance is free. At 3 mm, s=.5 and only the linear cost applies.
+    # The fixed nonzero cost applies fully at 5 mm, regardless of greater height.
+    expected = torch.tensor([0., 0., .24, 2.48, 2.48, 2.48, 2.48], dtype=torch.float64)
+    torch.testing.assert_close(term(env)/term.scale, expected)
+    env.action_manager.action[:2, :8] = 40.
+    torch.testing.assert_close(term(env)[:2], torch.zeros(2, dtype=torch.float64))
+
+
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_swing_fixed_cost_does_not_depend_on_actual_lift_height(rewards, reward_config, action_dim):
+    env = swing_env([[h]*8 for h in (.02, .02, .02, .02, 0., .003)], [[.08]*8]*6, action_dim)
+    reference = env._wbc_force_reference_clearance[0]
+    ground = .4
+    env._wbc_force_reference_clearance = (reference, [2, 0], ground)
+    data = env.command_manager.get_term('motion').robot.data
+    points = rewards.sole_vertices(dtype=torch.float64)
+    actual = torch.tensor([0., .02, .025, .10, .10, .10], dtype=torch.float64)
+    data.body_link_pos_w[:, [2, 0], 2] = (
+        env.scene.env_origins[:, 2:3]+ground+actual[:, None]-points[:, 0, 2])
+    data.body_pos_w = torch.full_like(data.body_link_pos_w, 100.)
+    term = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    # Failed, on-target and excess lifts receive the same fixed incentive.
+    # Reference stance stays free; transition has only the linear cost at s=.5.
+    expected = torch.tensor([2.48, 2.48, 2.48, 2.48, 0., .24], dtype=torch.float64)
+    torch.testing.assert_close(term(env)/term.scale, expected)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+def test_swing_zero_dead_zone_is_reachable_and_positive_cap_cost_keeps_changing(rewards, reward_config, dtype):
+    env = swing_env([[.006]*8]*6, [[0.]*8]*6)
+    boundary = torch.logit(torch.tensor(.1, dtype=dtype)).item()
+    env.action_manager.action = torch.full((6, 8), -3., dtype=dtype)
+    env.action_manager.action[:, 0] = torch.tensor(
+        [-4., -3., boundary-1e-4, boundary+1e-4, -1., 0.], dtype=dtype)
+    term = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    cost = term(env)/term.scale
+    assert (cost[:3] == 0).all()
+    assert cost[3].item() == pytest.approx(.2500075, abs=1e-6)
+    assert (cost[4:] > cost[3:-1]).all()
+
+
+def test_swing_unloading_lead_in_has_no_nonzero_cost_or_cross_clip_leak(rewards, reward_config):
+    env = swing_env([[h]*8 for h in (0., .04, 0., .04, .04, .04)], [[1.]*8]*6)
+    env.command_manager.get_term('motion').motion.clip_slices = [(0, 3), (3, 6)]
+    cfg = NS(params=dict(reward_config.swing_force.params, unload_lead_time=.04), weight=-.125)
+    term = rewards.SwingForcePenalty(cfg, env)
+    # Two-step lead-in at frame 0: .75 * (2/3) * eight caps = 4.
+    # The full swing at frame 3 must not leak into the end of the first clip.
+    torch.testing.assert_close(term(env)/term.scale,
+                               torch.tensor([4., 8., 0., 8., 8., 8.], dtype=torch.float64))
+
+
+def test_swing_uses_corner_geometry_for_partial_foot_contact(rewards, reward_config):
+    env = make_env(steps=(0,))
+    motion = env.command_manager.get_term('motion').motion
+    angle = torch.tensor(.3, dtype=torch.float64)
+    motion._body_quat_w[:, 2] = torch.tensor([torch.cos(angle/2), 0., torch.sin(angle/2), 0.])
+    rotation = rewards.rotation_xyzw(motion._body_quat_w[:, 2, [1, 2, 3, 0]])
+    offsets = rewards.sole_vertices(dtype=torch.float64)[0]@rotation.transpose(-1, -2)
+    motion._body_pos_w[:, 2, 2] = -offsets[..., 2].amin(-1)
+    env.action_manager.action.fill_(40.)
+    term = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    # Only the two raised corners on the tilted left foot request swing.
+    assert term.full_swing[0].sum() == 2
+    torch.testing.assert_close(term(env)/term.scale, torch.tensor([2.], dtype=torch.float64))
+
+
+def test_swing_previous_squared_penalty_can_be_selected_for_comparison(rewards, reward_config):
+    env = swing_env([[.04]*4+[0.]*4], [[.08]*4+[1.]*4])
+    old_cfg = NS(params=dict(reward_config.swing_force.params, capacity_exponent=2., nonzero_fraction=0.), weight=-.125)
+    old = rewards.SwingForcePenalty(old_cfg, env)
+    new = rewards.SwingForcePenalty(reward_config.swing_force, env)
+    torch.testing.assert_close(old(env)/old.scale, torch.tensor([.0256], dtype=torch.float64))
+    # Clip-normalized cost for one foot held at .08 throughout reference swing.
+    torch.testing.assert_close(old(env)*env.step_dt*old.cfg.weight, torch.tensor([-.32], dtype=torch.float64))
+    torch.testing.assert_close(new(env)*env.step_dt*new.cfg.weight, torch.tensor([-15.5], dtype=torch.float64))
+
+
+@pytest.mark.parametrize('field,value', [('capacity_exponent', 0.), ('capacity_exponent', -.1),
+    ('capacity_exponent', float('nan')), ('capacity_exponent', float('inf')),
+    ('nonzero_fraction', -.01), ('nonzero_fraction', 1.01),
+    ('nonzero_fraction', float('nan')), ('nonzero_fraction', float('inf'))])
+def test_swing_rejects_invalid_shape_parameters(rewards, reward_config, field, value):
+    cfg = NS(params=dict(reward_config.swing_force.params, **{field: value}), weight=-.125)
+    with pytest.raises(ValueError, match=field):
+        rewards.SwingForcePenalty(cfg, make_env())
+
+
 @pytest.mark.parametrize('action_dim', [8, 10])
 def test_corner_velocity_allows_reference_sliding_ignores_vertical_motion_and_caps(rewards, action_dim):
     env = make_env(steps=(0,))
@@ -399,6 +519,8 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
         'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5}
     assert config.motion_completion.weight == 1.
     assert config.swing_force.weight == -.125
+    assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
+        'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
     assert config.action_change.weight == -.6
     assert config.false_zero.weight == -.1
     assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')
