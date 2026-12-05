@@ -297,10 +297,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         raise ValueError(f'--motion_dir is not supported by {args_cli.task}')
 
     if hasattr(env_cfg.actions, 'wbc_force'):
-        for name in ('sole_point_tracking', 'com_tracking'):
+        for name in ('sole_point_tracking', 'com_tracking', 'swing_force', 'false_zero', 'failure_termination'):
             term = getattr(env_cfg.rewards, name, None)
             if term is not None:
-                print(f'[FORCE rewards] {name}: position_loss={term.func.position_loss}, '
+                loss = f'position_loss={term.func.position_loss}, ' if hasattr(term.func, 'position_loss') else ''
+                print(f'[FORCE rewards] {name}: {loss}'
                       f'weight={term.weight}, params={term.params}', flush=True)
 
     # specify directory for logging experiments

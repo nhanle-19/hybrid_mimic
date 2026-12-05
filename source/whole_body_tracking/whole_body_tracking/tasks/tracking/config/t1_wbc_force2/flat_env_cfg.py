@@ -8,7 +8,7 @@ from .observations import reference_window, reference_momentum_window, estimated
 from .wbc_force_action import WBCForceActionCfg
 from .motion import WBCForceTrainingMotion
 from .reward_terms import (
-    MotionCompletionReward, SwingForcePenalty,
+    MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty,
     ForceActionChangePenalty, FalseZeroPenalty, GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
 )
@@ -21,21 +21,22 @@ class WBCForceActionsCfg:
 
 @configclass
 class WBCForceRewardsCfg:
-    # All terms share 100 / reference_frame_count scaling per policy step.
+    # Running terms share 100 / reference_frame_count scaling per policy step.
+    # Failure termination is a fixed event cost in the same 100-point clip units.
     # Success reporting requires completion, physical lift and positional tracking.
     # These criteria do not change the per-frame completion reward or termination.
     motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1., params={
         'success_fraction': .9, 'lift_clearance': .005, 'lift_force_max': 5.,
         'com_error_max': .05, 'sole_error_max': .05})
-    # Double the reference-swing cost, including the exact-zero incentive.
-    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.25,
+    # A failed attempt costs 5 points (5% of full-clip progress reward).
+    failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
+    # Contact-cap supervision is disabled for the current reward ablation.
+    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=0.,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
     # Allow faster cap adjustment while squared changes discourage large jumps.
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
-    # Double the zero-cap cost during reference contact, summed over corners.
-    # Reference swing has no false-zero cost even if the actual foot is loaded.
-    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.2,
+    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=0.,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.
     grounded_corner_velocity = RewardTermCfg(func=GroundedCornerVelocityPenalty, weight=-.08,

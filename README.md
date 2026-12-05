@@ -593,10 +593,23 @@ without measured robot state or randomized simulator inertials. All existing
 position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
 The critic receives the same reference momentum block along with its
-privileged inputs and all ten previous actions. The eight FORCE reward terms
-are shared across clips: completion, swing force, action change, false zero,
-grounded-corner tangential velocity, gain deviation, sole-point position, and
-COM tracking. There is no force-gap, requested-force or excess-capacity penalty.
+privileged inputs and all ten previous actions. FORCE reward terms are shared
+across clips: completion, failure termination, action change, grounded-corner
+tangential velocity, gain deviation, sole-point position, and COM tracking.
+The swing-cap and false-zero terms remain configurable but both have **weight
+0** for the current ablation. There is no force-gap, requested-force or
+excess-capacity penalty.
+
+`failure_termination` has weight **-5** and charges **5 points once per failed
+attempt**, equivalent to 5% of a full clip's progress reward, independent of
+motion length, sampled start phase, or control rate.
+It uses the failure termination flag (torso height/orientation or QP failure),
+so normal clip completion and pure timeouts incur no cost. A failure on the
+final reference frame still incurs the penalty. The term cancels the reward
+manager's timestep multiplier; unlike the running costs, it is not divided by
+clip length. It logs `WBCForce/Reward/failure_termination_points_per_step`.
+The remaining reward weights are unchanged. New launches load these defaults;
+editing them does not alter an already running process.
 
 FORCE reference contact heights subtract each NPZ's `constant_floor_lift_m`
 before applying the 1–5 mm swing ramp. The same corrected heights drive the
@@ -607,19 +620,18 @@ reference poses, tracking targets, and actual lift clearance above the physical
 floor retain their existing meaning. Restart training to load the correction;
 already-running processes and saved log values do not change.
 
-The swing-cap cost encourages the policy to remove unavailable support from the
-QP. With decoded corner cap `c_i` in `[0, 1]` and the existing smooth reference
-swing weight `s_i` (1–5 mm), its default cost is:
+When enabled with a negative weight, the swing-cap cost encourages the policy
+to remove unavailable support from the QP. With decoded corner cap `c_i` in
+`[0, 1]` and the smooth reference swing weight `s_i` (1–5 mm), its cost is:
 
 ```text
 L_swing = sum_i(0.75 * s_i * c_i + 0.25 * full_swing_i * (c_i > 0))
 full_swing_i = (reference_corner_clearance_i >= 0.005 m)
 ```
 
-Its weight is **-0.25**, doubled from -0.125. The reference-contact false-zero
-weight is **-0.2**, doubled from -0.1. Both costs still sum over eight corners.
-For one foot throughout a full clip, four maximum caps during reference swing
-cost 100 points; four zero caps during reference contact cost 80 points.
+The current swing-cap and reference-contact false-zero weights are both **0**,
+so neither contributes to training reward. Their previous weights were -0.25
+and -0.2, respectively. Their retained formulas sum over eight corners.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
 when a corner reaches exactly zero and can no longer supply QP force. It applies
@@ -629,12 +641,13 @@ use only the gradual capacity term; lead-in remains disabled by default.
 Stance corners have no swing cost. This changes reward supervision, not the
 policy action mapping or QP contact masks.
 
-Both contact penalties use reference clearance. During full reference swing,
+Both optional contact penalties use reference clearance. During full reference swing,
 `false_zero` is zero even when the actual foot remains loaded, while the swing
-term encourages zero capacity. Stronger weights test reference-contact timing
-incentives; they do not directly penalize measured load with zero capacity.
-The stronger defaults require training or fine-tuning to affect a policy;
-improved physical unloading and tracking have not yet been demonstrated.
+term encourages zero capacity when enabled. These formulas do not directly
+penalize measured load with zero capacity. With zero weights, the reward manager
+skips both computations; contact-cap, physical-lift, and tracking diagnostics
+continue to be collected by the progress term. Improved learning under this
+ablation still requires a new training run.
 
 The cap-change penalty weight is **-0.3**, reduced from -0.6 to allow faster
 adjustments. It still uses the mean squared change in decoded corner caps:

@@ -2,6 +2,7 @@
 
 RewardManager multiplies terms by step_dt. Return rates here so each executed
 reference frame contributes 100 / frame_count before the configured weight.
+Failure termination instead uses a fixed event cost, independent of clip length.
 """
 import math
 
@@ -103,6 +104,19 @@ class _MotionScaledTerm(ManagerTermBase):
     @property
     def scale(self):
         return 100. / (_clip_bounds(self.command)[1] * self.step_dt)
+
+
+class FailureTerminationPenalty(ManagerTermBase):
+    """Charge once on the failure step; pure timeouts/clip completion are free.
+
+    Cancel RewardManager's timestep multiplier so weight is points per failure.
+    A failure coinciding with a clip boundary still incurs the penalty.
+    """
+
+    def __call__(self, env):
+        value = env.termination_manager.terminated.float()/env.step_dt
+        _metrics(env).mean('Reward/failure_termination_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
 
 
 class MotionCompletionReward(_MotionScaledTerm):
