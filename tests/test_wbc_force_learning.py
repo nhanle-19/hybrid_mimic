@@ -135,6 +135,9 @@ def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys, st
         metrics.count('FullMotion/success_eligible_count', torch.tensor([1]))
         metrics.mean('Contact/left_swing_actual_lift_percent', torch.tensor([95.]))
         metrics.mean('Contact/right_swing_actual_lift_percent', torch.tensor([92.]))
+        metrics.mean('Reward/swing_contact_force_points_per_step', torch.tensor([-.02]))
+        metrics.mean('Contact/left_swing_interval_normal_force_N', torch.tensor([30.]))
+        metrics.mean('Contact/right_swing_interval_normal_force_N', torch.tensor([20.]))
     runner.alg = NS(policy=NS(std=torch.tensor([1., 2.])))
     written = {}
     runner.writer = NS(add_scalar=lambda name, value, iteration: written.update({name: value}))
@@ -151,6 +154,7 @@ def test_force_runner_logs_weighted_metrics_and_preserves_other_tasks(capsys, st
         assert 'full-motion completion 100.0% (1 episodes), success 0.0%' in output
         assert '1 swing attempts; lift & tracking >= 90%' in output
         assert 'Actual swing lift L/R: 95.0% / 92.0%' in output
+        assert 'Swing measured load L/R (policy-step mean): 30.0 N / 20.0 N' in output
     else:
         assert 'suffix completion 66.7%' in output
     del runner.env.unwrapped._wbc_force_metrics

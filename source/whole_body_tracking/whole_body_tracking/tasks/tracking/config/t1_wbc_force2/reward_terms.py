@@ -119,6 +119,59 @@ class FailureTerminationPenalty(ManagerTermBase):
         return value
 
 
+class SwingContactForcePenalty(_MotionScaledTerm):
+    """Linear measured load during reference whole-foot swing, in body weights.
+
+    Every reference sole corner must clear the threshold, with export floor
+    padding removed. Sum over feet, averaging |Fz| over ALL physics substeps of
+    the executed policy interval. The signal is ground-filtered PhysX contact,
+    independent of policy caps, QP forces and actual foot geometry.
+
+    No force deadband, exponential, upper clamp or nonzero-indicator cost:
+    positive residual loads keep their linear cost all the way to zero, and
+    large loads remain distinguishable. Zero measured load is free even if a
+    cap is positive; zero caps do not excuse remaining physical load.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        threshold = cfg.params.get('swing_clearance', .005)
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise ValueError('Swing contact-force clearance must be finite and positive')
+        clearance = _reference_clearance(env)[0]
+        if clearance.shape[-1] != 8:
+            raise ValueError('Swing contact-force reward requires four sole corners per foot')
+        self.swing = (clearance.reshape(-1, 2, 4) >= threshold).all(-1)
+        model = env.action_manager.get_term('wbc_force').dynamics
+        # A fixed nominal scale keeps the reward definition stable under DR.
+        self.body_weight = model.mass.sum()*(-model.gravity[2])
+        if not bool(torch.isfinite(self.body_weight) & (self.body_weight > 0)):
+            raise ValueError('Swing contact-force reward requires positive finite nominal body weight')
+        self.substeps = env.cfg.decimation
+        self.sensors = [env.scene.sensors[f'{side}_foot_ground_contact'] for side in ('left', 'right')]
+        self.history_shape = (env.num_envs, self.substeps, 1, 1, 3)
+        for sensor, foot in zip(self.sensors, FEET):
+            if (sensor.cfg.history_length != self.substeps or sensor.cfg.update_period != 0.
+                    or list(sensor.body_names) != [foot]):
+                raise ValueError('Swing contact-force reward requires per-foot physics-rate history for one policy step')
+
+    def __call__(self, env, command_name='motion', swing_clearance=.005):
+        loads = []
+        for sensor in self.sensors:
+            history = sensor.data.force_matrix_w_history
+            if history is None or tuple(history.shape) != self.history_shape:
+                raise ValueError('Swing contact-force reward requires ground-filtered force history (N, substeps, 1, 1, 3)')
+            # Take magnitude before averaging so signed samples cannot cancel.
+            loads.append(history[:, :, 0, 0, 2].abs().mean(1))
+        force = torch.stack(loads, -1)
+        swing = self.swing[self.command.time_steps]
+        value = torch.where(swing, force/self.body_weight, 0.).sum(-1)*self.scale
+        metrics = _metrics(env)
+        for i, side in enumerate(('left', 'right')):
+            metrics.mean(f'Contact/{side}_swing_interval_normal_force_N', force[:, i], swing[:, i])
+        metrics.mean('Reward/swing_contact_force_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
 class MotionCompletionReward(_MotionScaledTerm):
     """Credit new frames; report completion separately from lift/tracking success."""
     def __init__(self, cfg, env):

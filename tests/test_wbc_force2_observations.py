@@ -192,8 +192,12 @@ def test_force2_configuration_uses_contact_lookahead_for_both_networks():
     exec(compile(ast.Module(body=[configure], type_ignores=[]), '<force2_config>', 'exec'), namespace)
     group = NS(history_length=1, reference=NS(func=None, params={'root_only': True}))
     cfg = NS(actions=NS(wbc_acc=NS(record_diagnostics=False, standing_only=False)),
-             observations=NS(policy=deepcopy(group), critic=deepcopy(group)), terminations=NS())
+             observations=NS(policy=deepcopy(group), critic=deepcopy(group)), terminations=NS(),
+             decimation=10, scene=NS(left_foot_ground_contact=NS(), right_foot_ground_contact=NS()))
     namespace['configure_wbc_force'](cfg)
+    for side in ('left', 'right'):
+        sensor = getattr(cfg.scene, f'{side}_foot_ground_contact')
+        assert sensor.history_length == 10 and sensor.update_period == 0.
     for group in (cfg.observations.policy, cfg.observations.critic):
         assert group.reference.func is observations.reference_window
         assert group.reference.params == {'offsets': (0, 1, 3, 5, 10)}

@@ -649,6 +649,36 @@ skips both computations; contact-cap, physical-lift, and tracking diagnostics
 continue to be collected by the progress term. Improved learning under this
 ablation still requires a new training run.
 
+The separate **`swing_contact_force`** term penalizes measured physical load,
+with weight **-0.5**, while both cap-supervision weights remain zero:
+
+```text
+s_f = 1 if every reference sole corner on foot f clears 0.005 m, otherwise 0
+Fbar_f = mean over this policy step's physics substeps of |measured ground Fz_f|
+L_contact = sum_f(s_f * Fbar_f / nominal_robot_body_weight)
+r_contact_per_step = -0.5 * (100 / clip_frame_count) * L_contact
+```
+
+Reference clearance removes the recorded export floor padding. A raised toe
+with a grounded heel does not trigger whole-foot unloading. Ground-filtered
+contact sensors keep exactly `decimation` samples and update every physics
+step (currently ten samples over 20 ms); reward computation precedes reset.
+Only this force reward uses the interval mean; existing lift-success reporting
+retains its instantaneous force and clearance criteria.
+
+The force loss is linear, with **no deadband, upper clamp, exponential or fixed
+nonzero surcharge**. Its slope stays constant for small positive residual
+loads and large impacts. For one requested swinging foot, 0.5 body weights of
+measured load costs 25% of the frame's progress credit; 0.01 body weights costs
+0.5%. A small or zero cap does not excuse measured load, and an unloaded foot
+has zero cost even with positive caps. This term does not change QP contact
+masks or guarantee exact-zero caps. PPO still learns from physical outcomes.
+Tune `env.rewards.swing_contact_force.weight` and
+`env.rewards.swing_contact_force.params.swing_clearance`. W&B records
+`Reward/swing_contact_force_points_per_step` and
+`Contact/{left,right}_swing_interval_normal_force_N`; the terminal also prints
+these swing-conditioned interval loads. Training is needed to assess learning.
+
 The cap-change penalty weight is **-0.3**, reduced from -0.6 to allow faster
 adjustments. It still uses the mean squared change in decoded corner caps:
 a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
@@ -681,9 +711,10 @@ H(r) = 0.5*r^2 if r <= 1, otherwise r - 0.5
 L_sole = mean_i(H(||p_i - p_ref_i|| / 0.05))
 ```
 
-Its weight is **-0.12**. Each corner has a 5 cm transition; larger errors retain
-a linear cost. Logged position RMS and summed squared errors keep their
-existing meaning.
+Its weight is **-0.60**, increased from -0.12. Each corner has a 5 cm transition;
+larger errors retain a linear cost. A 5 cm error at all four corners of one foot,
+with the other foot correct, costs 15% of frame progress credit. Logged position
+RMS and summed squared errors keep their existing meaning.
 
 The COM cost tracks world-space position, linear velocity and equivalent locked
 angular velocity. Position uses Huber with relative weight **0.33**; linear
@@ -700,9 +731,9 @@ Its global weight remains **-0.25**, preserving the velocity contributions. The
 `Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
 the three unweighted component costs separately.
 
-These weights approximately match the existing position-cost means on the five
-saved rollouts. This calibration does not establish improved learned behavior;
-near-zero curvature falls to 24% for sole position and 16.5% for COM position.
+The earlier -0.12 sole and current COM weights were calibrated against five
+saved rollouts. The stronger -0.60 sole weight is a new training experiment;
+that earlier calibration does not establish its learned behavior.
 Both position terms are Huber-only: there is no exponential implementation,
 fallback, or loss-mode selector. Normal single- and multi-GPU FORCE launchers
 use Huber without an extra flag or special script. Remove obsolete

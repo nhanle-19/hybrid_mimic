@@ -12,6 +12,20 @@ per-clip assessments. File/loader validation does not establish dynamic feasibil
 Mirrored-reference clips were optimized separately, so their SPIDER outputs need
 not be exact reflections. Select either directory as the motion source.
 
+## Small FORCE training selection
+
+`training_cap5/` now contains **four moving recordings** (`force_cap5_v2`):
+walking/running paths, stepping/running in place, walking and shelf reaching,
+and badminton. The standing/bottle-drinking control was removed on 2026-12-05;
+its source remains in the full HDM05 training dataset. The historical directory
+name is retained for existing launch commands. The four retained clips and their
+hashes are unchanged, totaling 5,992 frames (119.84 seconds at 50 Hz).
+
+Pass `--motion_dir retargeted_motion/training_cap5` explicitly. A running trainer
+has already loaded its motion library and must be restarted to use this change.
+Clips are sampled equally, so each remaining clip receives 25% of new clip
+selections; adaptive sampling still chooses start phases within each clip.
+
 ## HDM05 rerun: improve every selected motion
 
 Run from the repository root in the CPU GMR environment:

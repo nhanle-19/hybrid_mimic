@@ -1,15 +1,15 @@
 {
-  "library_id": "force_cap5_v1",
-  "purpose": "Small training and diagnostic set for the revised FORCE rewards without a gap/requested-force/excess-capacity penalty.",
+  "library_id": "force_cap5_v2",
+  "purpose": "Four-motion training and diagnostic set for FORCE learning without explicit swing-cap or false-zero penalties.",
   "source_dataset": "hdm05_feet_only_v2",
   "source_split": "train",
   "source_build_signature": "619eb12bcb59a20ff33ec1786fc1dbe65fba8838f7040453aac6278cb661c98f",
-  "selection": "Four moving recordings and one quiet support control; full recordings, unchanged arrays and timing.",
+  "selection": "Four moving recordings; quiet standing control removed at user request on 2026-12-05. Full recordings, unchanged arrays and timing.",
   "sampling": "Each clip is sampled with equal probability; adaptive sampling operates within each clip.",
   "comparison": "Compare stance and swing cap fractions separately, including the fraction of corner samples at or above 0.95. Report completion and tracking error alongside caps. Low caps alone are not success; this subset does not measure held-out generalization.",
   "links": "Relative symlinks require the original hdm05_feet_only_v2/train dataset beside this folder.",
-  "total_frames": 6879,
-  "total_duration_s": 137.57999999999998,
+  "total_frames": 5992,
+  "total_duration_s": 119.84,
   "motions": [
     {
       "file": "HDM_dg_01-03_01_120_stageii.npz",
@@ -64,19 +64,16 @@
       "selection_reason": "Varied body movement and support loading during a moving task.",
       "quality_flags": [],
       "reference_trunk_xy_path_m": 5.567365975919592
-    },
+    }
+  ],
+  "previous_library_id": "force_cap5_v1",
+  "directory_note": "Historical training_cap5 directory name retained so existing launch commands select the revised four-motion set.",
+  "excluded_from_previous_version": [
     {
       "file": "HDM_dg_08-01_01_120_stageii.npz",
-      "label": "Standing, opening bottle and drinking",
-      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_08-01_01_120_stageii.npz",
       "sha256": "1b05e4c8b20d8e9bddf6558c5ff25d0966a50a994fc5b20353292e6526d29303",
-      "frames": 887,
-      "fps": 50.0,
-      "duration_s": 17.74,
-      "split": "train",
-      "selection_reason": "Quiet support control: reveals high stance caps when swing penalties have little influence.",
-      "quality_flags": [],
-      "reference_trunk_xy_path_m": 0.6738167188151616
+      "source": "retargeted_motion/hdm05_feet_only_v2/train/HDM_dg_08-01_01_120_stageii.npz",
+      "reason": "User requested removal of the standing control; original source retained."
     }
   ]
 }

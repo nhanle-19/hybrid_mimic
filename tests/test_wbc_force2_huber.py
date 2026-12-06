@@ -8,7 +8,7 @@ from test_wbc_force2_rewards import make_env, rewards, force_rewards, reward_con
 
 
 @pytest.mark.parametrize('name,expected', [
-    ('sole_point_tracking', [-.18, -.42]),
+    ('sole_point_tracking', [-.9, -2.1]),
     ('com_tracking', [-.04125, -.09625]),
 ])
 def test_default_training_position_cost_keeps_distinguishing_large_errors(rewards, reward_config, name, expected):

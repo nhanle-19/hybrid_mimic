@@ -8,7 +8,7 @@ from .observations import reference_window, reference_momentum_window, estimated
 from .wbc_force_action import WBCForceActionCfg
 from .motion import WBCForceTrainingMotion
 from .reward_terms import (
-    MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty,
+    MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty, SwingContactForcePenalty,
     ForceActionChangePenalty, FalseZeroPenalty, GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
 )
@@ -34,6 +34,10 @@ class WBCForceRewardsCfg:
     swing_force = RewardTermCfg(func=SwingForcePenalty, weight=0.,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
+    # Penalize physical load during clear whole-foot swing. Linear to zero and
+    # unbounded above: neither small loads nor large impacts hit a flat region.
+    swing_contact_force = RewardTermCfg(func=SwingContactForcePenalty, weight=-.5,
+                                       params={'swing_clearance': .005})
     # Allow faster cap adjustment while squared changes discourage large jumps.
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
     false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=0.,
@@ -45,8 +49,9 @@ class WBCForceRewardsCfg:
     # this costs at most 0.5% of each surviving frame's completion credit.
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=-.02)
     # Huber position costs retain sensitivity beyond the 5 cm transition.
-    # Calibrated position weights preserve the separate velocity contributions.
-    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.12,
+    # A 5 cm error at every corner of one foot costs 15% of frame progress
+    # when the other foot is on target. COM and velocity weights stay separate.
+    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.6,
                                       params={'error_scale': .05})
     com_tracking = RewardTermCfg(func=COMTrackingPenalty, weight=-.25,
         params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
@@ -58,6 +63,13 @@ def configure_wbc_force(cfg):
     cfg.actions = WBCForceActionsCfg()
     cfg.actions.wbc_force.record_diagnostics = previous.record_diagnostics
     cfg.actions.wbc_force.standing_only = previous.standing_only
+    # Store exactly one policy interval of ground-filtered normal forces.
+    # Nonzero history makes Isaac Lab update these sensors every physics step;
+    # rewards run after all substeps and before reset clears the history.
+    for side in ('left', 'right'):
+        sensor = getattr(cfg.scene, f'{side}_foot_ground_contact')
+        sensor.update_period = 0.
+        sensor.history_length = cfg.decimation
     # Both networks keep current joints/root and five measured-state frames;
     # future frames contain COM-relative sole-corner positions and velocities.
     # A separate block adds whole-body momentum at the same reference offsets.

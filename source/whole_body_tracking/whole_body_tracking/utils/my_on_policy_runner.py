@@ -173,6 +173,10 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         print('  Swing zero cap L/R: '+number('Contact/left_swing_zero_cap_percent', '%')+' / '
               +number('Contact/right_swing_zero_cap_percent', '%')+'; swing mean cap L/R: '
               +number('Contact/left_swing_cap_mean', digits=3)+' / '+number('Contact/right_swing_cap_mean', digits=3))
+        if 'WBCForce/Reward/swing_contact_force_points_per_step' in values:
+            print('  Swing measured load L/R (policy-step mean): '
+                  +number('Contact/left_swing_interval_normal_force_N', ' N')+' / '
+                  +number('Contact/right_swing_interval_normal_force_N', ' N'))
 
     def save(self, path: str, infos=None):
         """Save the model and training information."""

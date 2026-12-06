@@ -566,7 +566,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert not hasattr(config, 'joint_tracking') and not hasattr(rewards, 'JointTrackingPenalty')
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
-    assert config.sole_point_tracking.weight == -.12
+    assert config.sole_point_tracking.weight == -.6
     assert config.sole_point_tracking.params == {'error_scale': .05}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
@@ -576,6 +576,9 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
     assert config.swing_force.weight == 0.
+    assert config.swing_contact_force.func is rewards.SwingContactForcePenalty
+    assert config.swing_contact_force.weight == -.5
+    assert config.swing_contact_force.params == {'swing_clearance': .005}
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
     assert config.action_change.weight == -.3
