@@ -389,12 +389,14 @@ class SwingForcePenalty(_MotionScaledTerm):
 class FootCapConsistencyPenalty(_MotionScaledTerm):
     """Discourage within-foot cap differences beyond reference tilt allowance.
 
-    Each of the six corner pairs normally prefers equal decoded caps. A tilted
+    Activate per foot only while at least one decoded corner cap is exactly zero;
+    all-positive caps incur no consistency cost, even when they differ. When
+    active, each of the six corner pairs prefers equal decoded caps. A tilted
     reference support foot permits the lower corner to have the larger cap,
     with a full 0-to-1 difference allowed at tilt_height_scale meters of height
     separation. Equal-height pairs still prefer equality. The allowance fades
     out over the reference whole-foot liftoff ramp; swing needs no edge support.
-    Actual tilt never changes the allowance. Disable this foot's cost only when
+    Actual tilt never changes the allowance. Also disable this foot's cost when
     both reference and actual lowest sole corners exceed lift_clearance. Actual
     geometry is measured after physics, above the physical floor; export floor
     padding is removed from reference heights only. QP actions are untouched.
@@ -445,13 +447,16 @@ class FootCapConsistencyPenalty(_MotionScaledTerm):
                             -env.scene.env_origins[:, 2:3]-self.ground)
         both_lifted = (self.reference_lifted[self.command.time_steps]
                        & (actual_clearance > self.lift_clearance))
-        foot_cost = torch.where(both_lifted, 0., foot_cost)
+        has_zero_cap = (caps == 0.).any(-1)
+        active = has_zero_cap & ~both_lifted
+        foot_cost = torch.where(active, foot_cost, 0.)
         value = foot_cost.sum(-1)*self.scale
         metrics = _metrics(env)
         for i, side in enumerate(('left', 'right')):
             metrics.mean(f'Caps/{side}_consistency_cost', foot_cost[:, i])
             metrics.mean(f'Caps/{side}_tilt_allowance_mean', allowance[:, i].abs().mean(-1))
-            metrics.mean(f'Caps/{side}_consistency_disabled_percent', 100.*both_lifted[:, i])
+            metrics.mean(f'Caps/{side}_consistency_zero_cap_percent', 100.*has_zero_cap[:, i])
+            metrics.mean(f'Caps/{side}_consistency_disabled_percent', 100.*(~active[:, i]))
         metrics.mean('Reward/foot_cap_consistency_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 

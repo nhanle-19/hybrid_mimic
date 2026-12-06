@@ -42,6 +42,7 @@ class WBCForceRewardsCfg:
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
     # A maximum flat-foot split costs 5% of frame progress per foot. Reference
     # tilt permits stronger lower-edge caps in support, fading out at liftoff.
+    # Activate only while that foot has at least one exact-zero decoded cap.
     # Disable per foot once both reference and actual lowest corners exceed 5 mm.
     foot_cap_consistency = RewardTermCfg(func=FootCapConsistencyPenalty, weight=-.05,
         params={'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,

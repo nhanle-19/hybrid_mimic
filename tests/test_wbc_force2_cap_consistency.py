@@ -46,6 +46,45 @@ def test_flat_feet_uniform_caps_are_free_and_splits_have_modest_bounded_cost(
     assert logs['WBCForce/Reward/foot_cap_consistency_points_per_step'] < 0.
 
 
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_exact_zero_activates_only_its_own_foot_and_ignores_gain_outputs(
+        rewards, reward_config, dtype, action_dim):
+    positive = [.9, .6, .3, .1]
+    split = [1., 0., 0., 1.]
+    env = swing_env([[0.]*8]*5, [
+        positive*2, positive+split, split+positive,
+        [.9, .6, .3, 0.]+positive, [1.e-6, .6, .9, 1.]+positive,
+    ], action_dim)
+    env.action_manager.action = env.action_manager.action.to(dtype)
+    if action_dim == 10:
+        env.action_manager.action[:, 8:] = 0.  # Raw gain zeros are irrelevant.
+    term = reward_config.foot_cap_consistency.func(reward_config.foot_cap_consistency, env)
+    assert rewards.decode_force_values(env.action_manager.action)[4, 0] > 0.
+    cost = term(env)/term.scale
+    torch.testing.assert_close(cost, cost.new_tensor([0., 1., 1., .45, 0.]))
+    logs = rewards._metrics(env).drain()
+    assert logs['WBCForce/Caps/left_consistency_zero_cap_percent'] == 40.
+    assert logs['WBCForce/Caps/right_consistency_zero_cap_percent'] == 20.
+    assert logs['WBCForce/Caps/left_consistency_disabled_percent'] == 60.
+    assert logs['WBCForce/Caps/right_consistency_disabled_percent'] == 80.
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+def test_zero_gate_tracks_decoded_dead_zone_crossings_without_latching(rewards, reward_config, dtype):
+    env = make_env(steps=(0,))
+    env.action_manager.action = torch.zeros(1, 8, dtype=dtype)
+    term = reward_config.foot_cap_consistency.func(reward_config.foot_cap_consistency, env)
+    # Raw zero maps to a positive cap. Only crossing the decoder's zero region
+    # activates the penalty; moving back to a positive cap turns it off again.
+    boundary = torch.logit(torch.tensor(.1, dtype=dtype))
+    for raw, active in [(0., False), (boundary+1.e-4, False),
+                        (boundary-1.e-4, True), (-10., True),
+                        (boundary+1.e-4, False), (0., False)]:
+        env.action_manager.action[0, 0] = raw
+        assert (term(env).item() > 0.) == active
+
+
 def test_reference_tilt_allows_lower_edge_support_but_not_inverse_or_diagonal_splits(rewards, reward_config):
     pitch = [0., 0., .02, .02]
     roll = [0., .02, 0., .02]

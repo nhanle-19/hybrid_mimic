@@ -686,7 +686,11 @@ The first action after reset is exempt. This discourages abrupt cap changes
 without imposing a hard rate limit; learned smoothness requires rollout checks.
 
 `foot_cap_consistency` has weight **-0.05** and encourages the four decoded caps
-on each foot to stay close. Reference foot tilt supplies a directional allowance:
+on each foot to stay close **only while at least one of that foot's decoded caps
+is exactly zero**. All-positive caps incur no consistency cost, however unequal;
+a tiny positive cap is not treated as zero. This condition is checked each step,
+independently per foot, and does not latch after a past zero. Appended posture
+gain outputs do not participate. Reference foot tilt supplies a directional allowance:
 the lower reference corner may have a larger cap than the higher corner, up to
 a full cap difference at **2 cm** of corner-height separation. Equal-height
 pairs still prefer equal caps, so toe/heel support does not excuse unrelated
@@ -694,8 +698,8 @@ side-to-side or diagonal differences. The allowance uses the reference only;
 an unintended actual tilt cannot increase it. It fades to zero as the lowest
 reference corner rises from 1 to 5 mm. The penalty is then **disabled per foot
 when both its reference and actual lowest sole corners are strictly above
-5 mm**. If either remains at or below that threshold, cap consistency remains
-active. Actual clearance uses post-physics geometry above the physical floor;
+5 mm**. Otherwise, it is active only when that same foot has an exact-zero cap.
+Actual clearance uses post-physics geometry above the physical floor;
 only reference heights remove export padding. Contact force does not gate this
 term; the separate measured-force penalty remains responsible for swing load.
 
@@ -707,7 +711,8 @@ support = 1 - smoothstep((min(h) - 0.001) / (0.005 - 0.001))
 a_ij = support * clamp((h_j - h_i) / 0.02, -1, 1)
 excess_ij = distance(c_i - c_j, interval[min(0, a_ij), max(0, a_ij)])
 both_lifted = min(h_reference) > 0.005 and min(h_actual) > 0.005
-L_consistency = sum_feet((not both_lifted) * 1.5 * mean_six_pairs(excess_ij**2))
+active = any(c_i == 0) and not both_lifted
+L_consistency = sum_feet(active * 1.5 * mean_six_pairs(excess_ij**2))
 r_consistency_per_step = -0.05 * (100 / clip_frame_count) * L_consistency
 ```
 
@@ -720,7 +725,8 @@ swing caps or limit total capacity. It changes rewards only. Tune
 `lift_clearance` parameters.
 W&B logs `Reward/foot_cap_consistency_points_per_step` and each foot's
 `Caps/{left,right}_consistency_cost`, `Caps/{left,right}_tilt_allowance_mean`,
-and `Caps/{left,right}_consistency_disabled_percent`.
+`Caps/{left,right}_consistency_zero_cap_percent`, and
+`Caps/{left,right}_consistency_disabled_percent` (either activation condition unmet).
 New training is needed to assess its effect on learned motion.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
