@@ -35,8 +35,8 @@ def test_flat_feet_uniform_caps_are_free_and_splits_have_modest_bounded_cost(
     term = cfg.func(cfg, env)
     cost = term(env)/term.scale
     torch.testing.assert_close(cost, cost.new_tensor([0., 0., 0., 1., 1., 2., .01]))
-    # Relative to the 100 / clip_frames progress credit: 5% per maximum split.
-    torch.testing.assert_close(cost*cfg.weight, cost.new_tensor([0., 0., 0., -.05, -.05, -.1, -.0005]))
+    # Relative to the 100 / clip_frames progress credit: 2% per maximum split.
+    torch.testing.assert_close(cost*cfg.weight, cost.new_tensor([0., 0., 0., -.02, -.02, -.04, -.0002]))
     torch.testing.assert_close(env.action_manager.action, before)
     if action_dim == 10:
         env.action_manager.action[:, 8:] = torch.tensor([-100., 300.], dtype=dtype)
@@ -48,7 +48,7 @@ def test_flat_feet_uniform_caps_are_free_and_splits_have_modest_bounded_cost(
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
 @pytest.mark.parametrize('action_dim', [8, 10])
-def test_exact_zero_activates_only_its_own_foot_and_ignores_gain_outputs(
+def test_all_positive_splits_are_penalized_and_gain_outputs_are_ignored(
         rewards, reward_config, dtype, action_dim):
     positive = [.9, .6, .3, .1]
     split = [1., 0., 0., 1.]
@@ -62,27 +62,95 @@ def test_exact_zero_activates_only_its_own_foot_and_ignores_gain_outputs(
     term = reward_config.foot_cap_consistency.func(reward_config.foot_cap_consistency, env)
     assert rewards.decode_force_values(env.action_manager.action)[4, 0] > 0.
     cost = term(env)/term.scale
-    torch.testing.assert_close(cost, cost.new_tensor([0., 1., 1., .45, 0.]))
+    expected = 4*torch.tensor([
+        positive*2, positive+split, split+positive,
+        [.9, .6, .3, 0.]+positive, [1.e-6, .6, .9, 1.]+positive,
+    ], dtype=dtype).reshape(5, 2, 4).var(-1, correction=0).sum(-1)
+    torch.testing.assert_close(cost, expected.to(cost), rtol=1e-6, atol=1e-7)
     logs = rewards._metrics(env).drain()
     assert logs['WBCForce/Caps/left_consistency_zero_cap_percent'] == 40.
     assert logs['WBCForce/Caps/right_consistency_zero_cap_percent'] == 20.
-    assert logs['WBCForce/Caps/left_consistency_disabled_percent'] == 60.
-    assert logs['WBCForce/Caps/right_consistency_disabled_percent'] == 80.
+    assert logs['WBCForce/Caps/left_consistency_disabled_percent'] == 0.
+    assert logs['WBCForce/Caps/right_consistency_disabled_percent'] == 0.
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
-def test_zero_gate_tracks_decoded_dead_zone_crossings_without_latching(rewards, reward_config, dtype):
+def test_consistency_has_no_activation_jump_at_first_decoded_zero(rewards, reward_config, dtype):
     env = make_env(steps=(0,))
     env.action_manager.action = torch.zeros(1, 8, dtype=dtype)
     term = reward_config.foot_cap_consistency.func(reward_config.foot_cap_consistency, env)
-    # Raw zero maps to a positive cap. Only crossing the decoder's zero region
-    # activates the penalty; moving back to a positive cap turns it off again.
+    # Raw zero gives uniform positive caps. Moving one cap toward zero already
+    # incurs consistency cost, with no new cost switched on at the boundary.
     boundary = torch.logit(torch.tensor(.1, dtype=dtype))
-    for raw, active in [(0., False), (boundary+1.e-4, False),
-                        (boundary-1.e-4, True), (-10., True),
-                        (boundary+1.e-4, False), (0., False)]:
+    costs = []
+    for raw in (0., boundary+1.e-4, boundary-1.e-4, -10., boundary+1.e-4, 0.):
         env.action_manager.action[0, 0] = raw
-        assert (term(env).item() > 0.) == active
+        costs.append((term(env)/term.scale).item())
+    assert costs[0] == costs[-1] == 0.
+    assert costs[1] > 0.
+    assert costs[2] == pytest.approx(costs[1], abs=1e-5)
+    assert costs[2] == costs[3]
+    assert costs[1] == costs[4]
+
+
+@pytest.mark.parametrize('action_dim', [8, 10])
+@pytest.mark.parametrize('foot', [0, 1])
+@pytest.mark.parametrize('actual_lift', [0., .02])
+def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
+        rewards, reward_config, action_dim, foot, actual_lift):
+    # Sweep every corner with differing neighbors and previous caps, including
+    # cases where consistency and action smoothing both oppose lowering it.
+    # Evaluate the real terms at fixed geometry, not a surrogate loss.
+    levels = torch.tensor([0., 1e-5, .01, .1, .4, .8, 1.], dtype=torch.float64)
+    neighbors = torch.tensor([0., .2, .8, 1.], dtype=torch.float64)
+    contexts = torch.cartesian_prod(torch.arange(4, dtype=torch.float64),
+        neighbors, neighbors, neighbors, torch.tensor([0., .5, 1.], dtype=torch.float64))
+    caps = torch.ones(len(contexts), len(levels), 8, dtype=torch.float64)
+    previous = torch.ones_like(caps)
+    for corner in range(4):
+        rows = contexts[:, 0] == corner
+        for offset, other in enumerate(i for i in range(4) if i != corner):
+            caps[rows, :, 4*foot+other] = contexts[rows, offset+1, None]
+        caps[rows, :, 4*foot+corner] = levels
+        previous[rows, :, 4*foot+corner] = contexts[rows, 4, None]
+    caps = caps.flatten(0, 1)
+    clearance = torch.zeros_like(caps)
+    clearance[:, 4*foot:4*foot+4] = .02
+    env = swing_env(clearance, caps, action_dim)
+    heights = torch.zeros(env.num_envs, 2, dtype=torch.float64)
+    heights[:, foot] = actual_lift
+    set_actual_clearance(env, rewards, heights)
+    total = torch.zeros(env.num_envs, dtype=torch.float64)
+    for name in ('swing_force', 'foot_cap_consistency', 'action_change'):
+        cfg = getattr(reward_config, name)
+        term = cfg.func(cfg, env)
+        if name == 'action_change':
+            term.previous.copy_(previous.flatten(0, 1))
+            term.valid.fill_(True)
+        total += term(env)/term.scale*cfg.weight
+    total = total.reshape(len(contexts), len(levels))
+    assert (total[:, :-1] > total[:, 1:]).all()
+    # Every first/last exact-zero transition has a meaningful immediate benefit.
+    assert (total[:, 0]-total[:, 1] > .02499).all()
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+@pytest.mark.parametrize('action_dim', [8, 10])
+def test_first_zero_improves_reward_with_other_caps_high_and_previous_action_fixed(
+        rewards, reward_config, dtype, action_dim):
+    env = swing_env([[.02]*4+[0.]*4]*2, [[1.]*8]*2, action_dim)
+    env.action_manager.action = env.action_manager.action.to(dtype)
+    boundary = torch.logit(torch.tensor(.1, dtype=dtype))
+    env.action_manager.action[:, 0] = boundary+torch.tensor([1e-4, -1e-4], dtype=dtype)
+    total = torch.zeros(2, dtype=dtype)
+    for name in ('swing_force', 'foot_cap_consistency', 'action_change'):
+        cfg = getattr(reward_config, name)
+        term = cfg.func(cfg, env)
+        if name == 'action_change':
+            term.previous.fill_(1.)
+            term.valid.fill_(True)
+        total += (term(env)/term.scale*cfg.weight).to(dtype)
+    assert total[1]-total[0] == pytest.approx(.025, abs=2e-6)
 
 
 def test_reference_tilt_allows_lower_edge_support_but_not_inverse_or_diagonal_splits(rewards, reward_config):
@@ -215,10 +283,10 @@ def test_cost_uses_each_clips_length_and_not_control_rate(rewards, reward_config
     cfg = reward_config.foot_cap_consistency
     term = cfg.func(cfg, env)
     per_step = term(env)*dt*cfg.weight
-    torch.testing.assert_close(per_step, torch.tensor([-2.5, -2.5, -5/3, -5/3, -5/3], dtype=torch.float64),
+    torch.testing.assert_close(per_step, torch.tensor([-1., -1., -2/3, -2/3, -2/3], dtype=torch.float64),
                                atol=1e-6, rtol=1e-6)
-    assert per_step[:2].sum().item() == pytest.approx(-5.)
-    assert per_step[2:].sum().item() == pytest.approx(-5.)
+    assert per_step[:2].sum().item() == pytest.approx(-2.)
+    assert per_step[2:].sum().item() == pytest.approx(-2.)
 
 
 @pytest.mark.parametrize('params', [

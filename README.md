@@ -620,7 +620,7 @@ reference poses, tracking targets, and actual lift clearance above the physical
 floor retain their existing meaning. Restart training to load the correction;
 already-running processes and saved log values do not change.
 
-When enabled with a negative weight, the swing-cap cost encourages the policy
+The swing-cap cost, enabled with weight **-0.10**, encourages the policy
 to remove unavailable support from the QP. With decoded corner cap `c_i` in
 `[0, 1]` and the smooth reference swing weight `s_i` (1–5 mm), its cost is:
 
@@ -629,9 +629,12 @@ L_swing = sum_i(0.75 * s_i * c_i + 0.25 * full_swing_i * (c_i > 0))
 full_swing_i = (reference_corner_clearance_i >= 0.005 m)
 ```
 
-The current swing-cap and reference-contact false-zero weights are both **0**,
-so neither contributes to training reward. Their previous weights were -0.25
-and -0.2, respectively. Their retained formulas sum over eight corners.
+The swing-cap formula sums over eight corners; reference-contact `false_zero`
+remains disabled with weight **0**. At full reference swing, each positive cap
+costs **7.5% times its magnitude plus 2.5% of frame progress**. Reaching exact
+zero removes that corner's entire cost. Thus four tiny positive swing caps
+still cost about 10% of progress, while four zero caps cost nothing. Four caps
+at one cost 40%. The fixed part makes exact zero matter even near the boundary.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
 when a corner reaches exactly zero and can no longer supply QP force. It applies
@@ -641,16 +644,15 @@ use only the gradual capacity term; lead-in remains disabled by default.
 Stance corners have no swing cost. This changes reward supervision, not the
 policy action mapping or QP contact masks.
 
-Both optional contact penalties use reference clearance. During full reference swing,
-`false_zero` is zero even when the actual foot remains loaded, while the swing
-term encourages zero capacity when enabled. These formulas do not directly
-penalize measured load with zero capacity. With zero weights, the reward manager
-skips both computations; contact-cap, physical-lift, and tracking diagnostics
-continue to be collected by the progress term. Improved learning under this
-ablation still requires a new training run.
+Both cap-based contact penalties use reference clearance. The swing term
+encourages zero capacity even when the actual foot remains loaded. It stays
+enabled after actual liftoff to discourage reopening QP support during swing.
+These formulas do not directly penalize measured load with zero capacity;
+the separate physical-force term handles that. Contact-cap, physical-lift, and
+tracking diagnostics continue to be collected by the progress term.
 
 The separate **`swing_contact_force`** term penalizes measured physical load,
-with weight **-0.5**, while the direct swing-cap and false-zero weights remain zero:
+with weight **-0.5**, alongside the direct swing-cap cost:
 
 ```text
 s_f = 1 if every reference sole corner on foot f clears 0.005 m, otherwise 0
@@ -679,18 +681,17 @@ Tune `env.rewards.swing_contact_force.weight` and
 `Contact/{left,right}_swing_interval_normal_force_N`; the terminal also prints
 these swing-conditioned interval loads. Training is needed to assess learning.
 
-The cap-change penalty weight is **-0.3**, reduced from -0.6 to allow faster
+The cap-change penalty weight is **-0.15**, reduced from -0.3 to allow faster
 adjustments. It still uses the mean squared change in decoded corner caps:
 a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
 The first action after reset is exempt. This discourages abrupt cap changes
 without imposing a hard rate limit; learned smoothness requires rollout checks.
 
-`foot_cap_consistency` has weight **-0.05** and encourages the four decoded caps
-on each foot to stay close **only while at least one of that foot's decoded caps
-is exactly zero**. All-positive caps incur no consistency cost, however unequal;
-a tiny positive cap is not treated as zero. This condition is checked each step,
-independently per foot, and does not latch after a past zero. Appended posture
-gain outputs do not participate. Reference foot tilt supplies a directional allowance:
+`foot_cap_consistency` has weight **-0.02**, reduced from -0.05, and encourages
+the four decoded caps on each foot to stay close, including when all four are
+positive. There is **no exact-zero activation gate**: reaching the first zero
+does not switch on a new penalty. Appended posture gain outputs do not
+participate. Reference foot tilt supplies a directional allowance:
 the lower reference corner may have a larger cap than the higher corner, up to
 a full cap difference at **2 cm** of corner-height separation. Equal-height
 pairs still prefer equal caps, so toe/heel support does not excuse unrelated
@@ -698,7 +699,7 @@ side-to-side or diagonal differences. The allowance uses the reference only;
 an unintended actual tilt cannot increase it. It fades to zero as the lowest
 reference corner rises from 1 to 5 mm. The penalty is then **disabled per foot
 when both its reference and actual lowest sole corners are strictly above
-5 mm**. Otherwise, it is active only when that same foot has an exact-zero cap.
+5 mm**. Otherwise, it is active regardless of the decoded cap values.
 Actual clearance uses post-physics geometry above the physical floor;
 only reference heights remove export padding. Contact force does not gate this
 term; the separate measured-force penalty remains responsible for swing load.
@@ -711,14 +712,14 @@ support = 1 - smoothstep((min(h) - 0.001) / (0.005 - 0.001))
 a_ij = support * clamp((h_j - h_i) / 0.02, -1, 1)
 excess_ij = distance(c_i - c_j, interval[min(0, a_ij), max(0, a_ij)])
 both_lifted = min(h_reference) > 0.005 and min(h_actual) > 0.005
-active = any(c_i == 0) and not both_lifted
+active = not both_lifted
 L_consistency = sum_feet(active * 1.5 * mean_six_pairs(excess_ij**2))
-r_consistency_per_step = -0.05 * (100 / clip_frame_count) * L_consistency
+r_consistency_per_step = -0.02 * (100 / clip_frame_count) * L_consistency
 ```
 
 The smoothstep input is clamped to `[0, 1]`. A flat-foot `[1, 0, 0, 1]`
-pattern costs **5% of frame progress** for that foot; a `[0.1, 0, 0, 0.1]`
-pattern costs 0.05%. The maximum is 10% when both feet have maximum splits.
+pattern costs **2% of frame progress** for that foot; a `[0.1, 0, 0, 0.1]`
+pattern costs 0.02%. The maximum is 4% when both feet have maximum splits.
 Uniform caps at any level cost zero, so this term does not itself demand zero
 swing caps or limit total capacity. It changes rewards only. Tune
 `env.rewards.foot_cap_consistency.weight` and its `tilt_height_scale` and
@@ -726,8 +727,21 @@ swing caps or limit total capacity. It changes rewards only. Tune
 W&B logs `Reward/foot_cap_consistency_points_per_step` and each foot's
 `Caps/{left,right}_consistency_cost`, `Caps/{left,right}_tilt_allowance_mean`,
 `Caps/{left,right}_consistency_zero_cap_percent`, and
-`Caps/{left,right}_consistency_disabled_percent` (either activation condition unmet).
+`Caps/{left,right}_consistency_disabled_percent` (both reference and actual lifted).
+The zero-cap percentage is diagnostic only and does not gate the cost.
 New training is needed to assess its effect on learned motion.
+
+These three weights are balanced so lowering any one cap during **full
+whole-foot reference swing** improves their combined immediate reward, holding
+geometry and the previous action fixed. The capacity-cost slope is
+`0.10 * 0.75 = 0.075`; the largest opposing consistency and cap-change slopes
+sum to `0.02 * 1.5 + 0.15 * 2/8 = 0.0675`. Reaching exact zero additionally
+saves 2.5% of frame progress. This property does not assert monotonic total
+return: changing actions can change balance, physical forces and later tracking.
+The 1–5 mm transition has weaker unloading pressure. Measured-force (-0.5),
+sole tracking (-0.6), COM (-0.25), and controller PD settings retain their
+existing values. Use the same training command without old reward overrides;
+a new process loads these defaults.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
 intentional 0.25 jump at zero. The existing action mapping gives zero a finite

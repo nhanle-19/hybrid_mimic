@@ -389,9 +389,8 @@ class SwingForcePenalty(_MotionScaledTerm):
 class FootCapConsistencyPenalty(_MotionScaledTerm):
     """Discourage within-foot cap differences beyond reference tilt allowance.
 
-    Activate per foot only while at least one decoded corner cap is exactly zero;
-    all-positive caps incur no consistency cost, even when they differ. When
-    active, each of the six corner pairs prefers equal decoded caps. A tilted
+    Each of the six corner pairs prefers equal decoded caps, including when all
+    caps are positive. There is no activation jump at the first zero. A tilted
     reference support foot permits the lower corner to have the larger cap,
     with a full 0-to-1 difference allowed at tilt_height_scale meters of height
     separation. Equal-height pairs still prefer equality. The allowance fades
@@ -448,7 +447,7 @@ class FootCapConsistencyPenalty(_MotionScaledTerm):
         both_lifted = (self.reference_lifted[self.command.time_steps]
                        & (actual_clearance > self.lift_clearance))
         has_zero_cap = (caps == 0.).any(-1)
-        active = has_zero_cap & ~both_lifted
+        active = ~both_lifted
         foot_cost = torch.where(active, foot_cost, 0.)
         value = foot_cost.sum(-1)*self.scale
         metrics = _metrics(env)

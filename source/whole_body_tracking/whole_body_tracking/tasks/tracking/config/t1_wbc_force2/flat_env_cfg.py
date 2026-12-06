@@ -30,8 +30,10 @@ class WBCForceRewardsCfg:
         'com_error_max': .05, 'sole_error_max': .05})
     # A failed attempt costs 5 points (5% of full-clip progress reward).
     failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
-    # Direct swing-cap and false-zero supervision remain disabled.
-    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=0.,
+    # Per full-swing corner: 7.5% * cap plus 2.5% for any positive cap,
+    # in frame-progress units. Lowering a cap outweighs the largest opposing
+    # consistency/action-change slopes at fixed geometry and previous action.
+    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.1,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
     # Penalize physical load during clear whole-foot swing. Linear to zero and
@@ -39,14 +41,15 @@ class WBCForceRewardsCfg:
     swing_contact_force = RewardTermCfg(func=SwingContactForcePenalty, weight=-.5,
                                        params={'swing_clearance': .005})
     # Allow faster cap adjustment while squared changes discourage large jumps.
-    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
-    # A maximum flat-foot split costs 5% of frame progress per foot. Reference
+    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.15)
+    # A maximum flat-foot split costs 2% of frame progress per foot. Reference
     # tilt permits stronger lower-edge caps in support, fading out at liftoff.
-    # Activate only while that foot has at least one exact-zero decoded cap.
     # Disable per foot once both reference and actual lowest corners exceed 5 mm.
-    foot_cap_consistency = RewardTermCfg(func=FootCapConsistencyPenalty, weight=-.05,
+    # No action-dependent gate: the first zero must not switch on a new cost.
+    foot_cap_consistency = RewardTermCfg(func=FootCapConsistencyPenalty, weight=-.02,
         params={'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
                 'lift_clearance': .005})
+    # Balance/tracking supervise stance; no additional penalty for exact zero.
     false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=0.,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.

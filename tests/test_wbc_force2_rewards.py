@@ -556,7 +556,8 @@ def test_tracking_rejects_invalid_error_scale(rewards, name, scale):
 def reward_config(rewards):
     tree = ast.parse((SOURCE/'tasks/tracking/config/t1_wbc_force2/flat_env_cfg.py').read_text())
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'WBCForceRewardsCfg')
-    namespace = dict(vars(rewards), configclass=lambda cls: cls, RewardTermCfg=NS)
+    namespace = dict(vars(rewards), configclass=lambda cls: cls,
+                     RewardTermCfg=lambda **kwargs: NS(**({'params': {}} | kwargs)))
     exec(compile(ast.Module(body=[cls], type_ignores=[]), '<force2_rewards_cfg>', 'exec'), namespace)
     return namespace['WBCForceRewardsCfg']()
 
@@ -575,15 +576,15 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
-    assert config.swing_force.weight == 0.
+    assert config.swing_force.weight == -.1
     assert config.swing_contact_force.func is rewards.SwingContactForcePenalty
     assert config.swing_contact_force.weight == -.5
     assert config.swing_contact_force.params == {'swing_clearance': .005}
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
-    assert config.action_change.weight == -.3
+    assert config.action_change.weight == -.15
     assert config.foot_cap_consistency.func is rewards.FootCapConsistencyPenalty
-    assert config.foot_cap_consistency.weight == -.05
+    assert config.foot_cap_consistency.weight == -.02
     assert config.foot_cap_consistency.params == {
         'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
         'lift_clearance': .005}
