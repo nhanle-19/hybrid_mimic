@@ -582,6 +582,11 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
     assert config.action_change.weight == -.3
+    assert config.foot_cap_consistency.func is rewards.FootCapConsistencyPenalty
+    assert config.foot_cap_consistency.weight == -.05
+    assert config.foot_cap_consistency.params == {
+        'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
+        'lift_clearance': .005}
     assert config.false_zero.weight == 0.
     assert config.failure_termination.func is rewards.FailureTerminationPenalty
     assert config.failure_termination.weight == -5.

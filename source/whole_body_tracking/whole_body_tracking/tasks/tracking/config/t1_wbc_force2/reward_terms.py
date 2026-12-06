@@ -386,6 +386,76 @@ class SwingForcePenalty(_MotionScaledTerm):
         return value
 
 
+class FootCapConsistencyPenalty(_MotionScaledTerm):
+    """Discourage within-foot cap differences beyond reference tilt allowance.
+
+    Each of the six corner pairs normally prefers equal decoded caps. A tilted
+    reference support foot permits the lower corner to have the larger cap,
+    with a full 0-to-1 difference allowed at tilt_height_scale meters of height
+    separation. Equal-height pairs still prefer equality. The allowance fades
+    out over the reference whole-foot liftoff ramp; swing needs no edge support.
+    Actual tilt never changes the allowance. Disable this foot's cost only when
+    both reference and actual lowest sole corners exceed lift_clearance. Actual
+    geometry is measured after physics, above the physical floor; export floor
+    padding is removed from reference heights only. QP actions are untouched.
+
+    Sum the two feet's normalized squared excess differences. With no allowance,
+    1.5 * mean_six_pairs(delta**2) equals 4 * population_variance(caps), bounded
+    by one per foot. Uniform caps, including all-zero and all-one, cost zero;
+    this term does not independently request unloading or limit total capacity.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        height_scale = cfg.params.get('tilt_height_scale', .02)
+        self.lift_clearance = cfg.params.get('lift_clearance', .005)
+        low = cfg.params.get('clearance_start', .001)
+        high = cfg.params.get('clearance_full', .005)
+        if not math.isfinite(height_scale) or height_scale <= 0:
+            raise ValueError('Cap consistency tilt_height_scale must be finite and positive (meters)')
+        if not math.isfinite(self.lift_clearance) or self.lift_clearance <= 0:
+            raise ValueError('Cap consistency lift_clearance must be finite and positive (meters)')
+        if not all(math.isfinite(v) for v in (low, high)) or not 0 <= low < high:
+            raise ValueError('Cap consistency requires finite clearance_start < clearance_full, starting at >=0')
+        clearance, self.body_ids, self.ground = _reference_clearance(env)
+        if clearance.shape[-1] != 8:
+            raise ValueError('Cap consistency requires four sole corners per foot')
+        heights = clearance.reshape(-1, 2, 4)
+        self.reference_lifted = heights.amin(-1) > self.lift_clearance
+        self.points = sole_vertices(clearance.device, clearance.dtype)
+        self.pairs = torch.triu_indices(4, 4, offset=1, device=heights.device)
+        # c_i-c_j may be positive only when the reference corner i is lower.
+        height_difference = heights[..., self.pairs[1]]-heights[..., self.pairs[0]]
+        support = 1.-swing_weights(heights.amin(-1), low, high)
+        self.tilt_allowance = (height_difference/height_scale).clamp(-1., 1.)*support[..., None]
+
+    def __call__(self, env, command_name='motion', tilt_height_scale=.02,
+                 clearance_start=.001, clearance_full=.005, lift_clearance=.005):
+        caps = decode_force_values(env.action_manager.action).reshape(-1, 2, 4)
+        delta = caps[..., self.pairs[0]]-caps[..., self.pairs[1]]
+        allowance = self.tilt_allowance[self.command.time_steps]
+        # Distance from [min(allowance, 0), max(allowance, 0)]: equality stays
+        # free, and only cap differences consistent with reference tilt relax.
+        excess = ((delta-allowance.clamp_min(0.)).clamp_min(0.)
+                  +(allowance.clamp_max(0.)-delta).clamp_min(0.))
+        foot_cost = 1.5*excess.square().mean(-1)
+        data = self.command.robot.data
+        rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        offsets = self.points.to(rotation)@rotation.transpose(-1, -2)
+        actual_clearance = (offsets[..., 2].amin(-1)+data.body_link_pos_w[:, self.body_ids, 2]
+                            -env.scene.env_origins[:, 2:3]-self.ground)
+        both_lifted = (self.reference_lifted[self.command.time_steps]
+                       & (actual_clearance > self.lift_clearance))
+        foot_cost = torch.where(both_lifted, 0., foot_cost)
+        value = foot_cost.sum(-1)*self.scale
+        metrics = _metrics(env)
+        for i, side in enumerate(('left', 'right')):
+            metrics.mean(f'Caps/{side}_consistency_cost', foot_cost[:, i])
+            metrics.mean(f'Caps/{side}_tilt_allowance_mean', allowance[:, i].abs().mean(-1))
+            metrics.mean(f'Caps/{side}_consistency_disabled_percent', 100.*both_lifted[:, i])
+        metrics.mean('Reward/foot_cap_consistency_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
 class FalseZeroPenalty(_MotionScaledTerm):
     """Sum reference-contact weights for exact-zero caps in each environment."""
     def __init__(self, cfg, env):

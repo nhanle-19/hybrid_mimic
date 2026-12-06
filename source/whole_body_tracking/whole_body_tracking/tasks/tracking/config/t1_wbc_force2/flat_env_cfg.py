@@ -9,7 +9,7 @@ from .wbc_force_action import WBCForceActionCfg
 from .motion import WBCForceTrainingMotion
 from .reward_terms import (
     MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty, SwingContactForcePenalty,
-    ForceActionChangePenalty, FalseZeroPenalty, GroundedCornerVelocityPenalty,
+    ForceActionChangePenalty, FootCapConsistencyPenalty, FalseZeroPenalty, GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
 )
 
@@ -30,7 +30,7 @@ class WBCForceRewardsCfg:
         'com_error_max': .05, 'sole_error_max': .05})
     # A failed attempt costs 5 points (5% of full-clip progress reward).
     failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
-    # Contact-cap supervision is disabled for the current reward ablation.
+    # Direct swing-cap and false-zero supervision remain disabled.
     swing_force = RewardTermCfg(func=SwingForcePenalty, weight=0.,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
@@ -40,6 +40,12 @@ class WBCForceRewardsCfg:
                                        params={'swing_clearance': .005})
     # Allow faster cap adjustment while squared changes discourage large jumps.
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.3)
+    # A maximum flat-foot split costs 5% of frame progress per foot. Reference
+    # tilt permits stronger lower-edge caps in support, fading out at liftoff.
+    # Disable per foot once both reference and actual lowest corners exceed 5 mm.
+    foot_cap_consistency = RewardTermCfg(func=FootCapConsistencyPenalty, weight=-.05,
+        params={'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
+                'lift_clearance': .005})
     false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=0.,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.

@@ -594,7 +594,7 @@ position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
 The critic receives the same reference momentum block along with its
 privileged inputs and all ten previous actions. FORCE reward terms are shared
-across clips: completion, failure termination, action change, grounded-corner
+across clips: completion, failure termination, action change, foot-cap consistency, grounded-corner
 tangential velocity, gain deviation, sole-point position, and COM tracking.
 The swing-cap and false-zero terms remain configurable but both have **weight
 0** for the current ablation. There is no force-gap, requested-force or
@@ -650,7 +650,7 @@ continue to be collected by the progress term. Improved learning under this
 ablation still requires a new training run.
 
 The separate **`swing_contact_force`** term penalizes measured physical load,
-with weight **-0.5**, while both cap-supervision weights remain zero:
+with weight **-0.5**, while the direct swing-cap and false-zero weights remain zero:
 
 ```text
 s_f = 1 if every reference sole corner on foot f clears 0.005 m, otherwise 0
@@ -684,6 +684,44 @@ adjustments. It still uses the mean squared change in decoded corner caps:
 a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
 The first action after reset is exempt. This discourages abrupt cap changes
 without imposing a hard rate limit; learned smoothness requires rollout checks.
+
+`foot_cap_consistency` has weight **-0.05** and encourages the four decoded caps
+on each foot to stay close. Reference foot tilt supplies a directional allowance:
+the lower reference corner may have a larger cap than the higher corner, up to
+a full cap difference at **2 cm** of corner-height separation. Equal-height
+pairs still prefer equal caps, so toe/heel support does not excuse unrelated
+side-to-side or diagonal differences. The allowance uses the reference only;
+an unintended actual tilt cannot increase it. It fades to zero as the lowest
+reference corner rises from 1 to 5 mm. The penalty is then **disabled per foot
+when both its reference and actual lowest sole corners are strictly above
+5 mm**. If either remains at or below that threshold, cap consistency remains
+active. Actual clearance uses post-physics geometry above the physical floor;
+only reference heights remove export padding. Contact force does not gate this
+term; the separate measured-force penalty remains responsible for swing load.
+
+For each of the six corner pairs on a foot, with corrected reference heights
+`h` and decoded caps `c`, the cost is:
+
+```text
+support = 1 - smoothstep((min(h) - 0.001) / (0.005 - 0.001))
+a_ij = support * clamp((h_j - h_i) / 0.02, -1, 1)
+excess_ij = distance(c_i - c_j, interval[min(0, a_ij), max(0, a_ij)])
+both_lifted = min(h_reference) > 0.005 and min(h_actual) > 0.005
+L_consistency = sum_feet((not both_lifted) * 1.5 * mean_six_pairs(excess_ij**2))
+r_consistency_per_step = -0.05 * (100 / clip_frame_count) * L_consistency
+```
+
+The smoothstep input is clamped to `[0, 1]`. A flat-foot `[1, 0, 0, 1]`
+pattern costs **5% of frame progress** for that foot; a `[0.1, 0, 0, 0.1]`
+pattern costs 0.05%. The maximum is 10% when both feet have maximum splits.
+Uniform caps at any level cost zero, so this term does not itself demand zero
+swing caps or limit total capacity. It changes rewards only. Tune
+`env.rewards.foot_cap_consistency.weight` and its `tilt_height_scale` and
+`lift_clearance` parameters.
+W&B logs `Reward/foot_cap_consistency_points_per_step` and each foot's
+`Caps/{left,right}_consistency_cost`, `Caps/{left,right}_tilt_allowance_mean`,
+and `Caps/{left,right}_consistency_disabled_percent`.
+New training is needed to assess its effect on learned motion.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
 intentional 0.25 jump at zero. The existing action mapping gives zero a finite
