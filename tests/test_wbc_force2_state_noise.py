@@ -134,7 +134,7 @@ def test_disabling_noise_restores_exact_state_and_zero_noise_is_identity(noisy_a
     assert term._controller_state() is clean
 
 
-def test_dr_matches_baseline_resets_and_material_ranges_but_preserves_pushes():
+def test_dr_uses_small_com_and_resets_with_existing_materials_and_pushes():
     path = ROOT/'source/whole_body_tracking/whole_body_tracking/tasks/tracking/config/t1_wbc_force2/domain_randomization.py'
     tree = ast.parse(path.read_text())
     nodes = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and
@@ -149,12 +149,12 @@ def test_dr_matches_baseline_resets_and_material_ranges_but_preserves_pushes():
         observations=NS(policy=NS(actual_state=NS(noise=object()))))
     namespace['configure_randomization'](cfg)
     assert cfg.events.physics_material.params['static_friction_range'] == (.3, .99)
-    assert cfg.events.model_parameters.params['trunk_com_range'] == (.025, .05, .05)
-    assert cfg.commands.motion.pose_range == {'x': (-.05, .05), 'y': (-.05, .05), 'z': (-.01, .01),
-                                             'roll': (-.1, .1), 'pitch': (-.1, .1), 'yaw': (-.2, .2)}
-    assert cfg.commands.motion.velocity_range['x'] == (-.5, .5)
-    assert cfg.commands.motion.velocity_range['yaw'] == (-.78, .78)
-    assert cfg.commands.motion.joint_position_range == (-.1, .1)
+    assert cfg.events.model_parameters.params['trunk_com_range'] == (.01, .01, .01)
+    assert cfg.commands.motion.pose_range == {'x': (-.01, .01), 'y': (-.01, .01), 'z': (-.002, .002),
+                                             'roll': (-.02, .02), 'pitch': (-.02, .02), 'yaw': (-.04, .04)}
+    assert cfg.commands.motion.velocity_range == {'x': (-.1, .1), 'y': (-.1, .1), 'z': (-.04, .04),
+                                                 'roll': (-.1, .1), 'pitch': (-.1, .1), 'yaw': (-.15, .15)}
+    assert cfg.commands.motion.joint_position_range == (-.02, .02)
     assert cfg.events.push_robot.interval_range_s == (4., 8.)
     assert cfg.events.push_robot.params['velocity_range'] == {'x': (-.1, .1), 'y': (-.1, .1), 'yaw': (-.1, .1)}
     assert cfg.events.external_wrench.params == {'force_range': (-5., 5.), 'torque_range': (-.5, .5), 'duration_s': .1}

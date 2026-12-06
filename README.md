@@ -837,10 +837,10 @@ Use the task selection to enable DR: changing only the action's
 | Static/dynamic contact friction | 0.30–0.99; dynamic never exceeds static |
 | Contact restitution | Robot samples 0–0.5; like the flat baseline, multiplication with the zero-restitution floor gives zero effective bounce |
 | Body mass / inertia | Mass ±3%; inertia tensor scaled ±5%, independently per body/environment |
-| Trunk center of mass | X ±25 mm; Y/Z ±50 mm |
-| Initial root pose | XY ±50 mm, Z ±10 mm; roll/pitch ±0.1 rad, yaw ±0.2 rad |
-| Initial root velocity | XY ±0.5 m/s, Z ±0.2 m/s; roll/pitch ±0.52 rad/s, yaw ±0.78 rad/s |
-| Initial joint position | ±0.1 rad, clipped to joint limits |
+| Trunk center of mass | XYZ ±10 mm; QP keeps the nominal model COM |
+| Initial root pose | XY ±10 mm, Z ±2 mm; roll/pitch ±0.02 rad, yaw ±0.04 rad |
+| Initial root velocity | XY ±0.1 m/s, Z ±0.04 m/s; roll/pitch ±0.1 rad/s, yaw ±0.15 rad/s |
+| Initial joint position | ±0.02 rad, clipped to joint limits |
 | Shared actor/QP joint measurement noise | Position ±0.005 rad; velocity ±0.05 rad/s |
 | Shared actor/QP root measurement noise | Position ±2 mm; orientation up to 0.005 rad; linear/angular velocity ±0.02 m/s or rad/s |
 | Actuation delay | 0–2 physics steps (0–4 ms), sampled per actuator group/environment at reset |
@@ -848,11 +848,12 @@ Use the task selection to enable DR: changing only the action's
 | External wrench pulses | ±5 N and ±0.5 Nm per trunk-local axis for 0.1 s, every 6–10 s |
 | Joint static friction / armature | Coefficient 0–0.005; armature 0–0.0005 kg·m² |
 
-Friction, COM offsets and reset ranges follow the local `Tracking-Flat-T1-v0`
-baseline. Velocity pushes and external wrench pulses retain their previous mild
-settings. Actuator PD randomization and default joint-target offsets are not
-copied into this direct-torque controller; its actuator PD remains zero. The
-existing small mass/inertia, friction/armature and delay variations remain.
+Friction follows the local `Tracking-Flat-T1-v0` baseline. COM and reset ranges
+are smaller: hardware initialization is expected to bring the robot close to
+the reference pose and velocity before handing over control. These bounds are
+starting values, not measured initialization accuracy. Velocity pushes and
+external wrench pulses retain their mild settings. Actuator PD stays zero;
+mass/inertia, friction/armature and delay variations remain.
 
 Physical parameters are sampled at startup; reset perturbations and delays are
 resampled each episode. The actor and QP share one noisy 59-value joint/root
@@ -870,7 +871,10 @@ Control the shared sensor model with `env.actions.wbc_force.state_noise.enabled`
 and its `joint_position`, `joint_velocity`, `root_position`, `orientation`,
 `linear_velocity` and `angular_velocity` bounds. DR training enables it;
 nominal FORCE2 and default evaluations disable it. The QP retains nominal
-inertias and friction 0.6, including on lower-friction randomized ground.
+COM, masses, inertias and friction 0.6, including on lower-friction randomized
+ground. The simulator's trunk COM offset is fixed in the trunk frame across
+episodes and is not supplied to the QP. This trains tolerance to a small
+physical/model mismatch while using the default inertial model on hardware.
 Startup validation always uses clean simulator data to check the nominal asset,
 sampled parameters and kinematic frames. Solver tolerances are unchanged.
 

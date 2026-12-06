@@ -1,4 +1,4 @@
-"""Baseline physical/reset DR with moderate shared sensors and mild pushes."""
+"""Small COM/reset perturbations with moderate shared sensors and mild pushes."""
 import math
 import numpy as np
 import torch
@@ -97,7 +97,7 @@ class Force2RandomizationEventsCfg:
         'restitution_range': (0., .5), 'num_buckets': 64, 'make_consistent': True,
     })
     model_parameters = EventTermCfg(func=randomize_physics, mode='startup', params={
-        'mass_scale_range': (.97, 1.03), 'inertia_scale_range': (.95, 1.05), 'trunk_com_range': (.025, .05, .05),
+        'mass_scale_range': (.97, 1.03), 'inertia_scale_range': (.95, 1.05), 'trunk_com_range': (.01, .01, .01),
         'joint_friction_range': (0., .005), 'armature_range': (0., .0005),
     })
     push_robot = EventTermCfg(func=push_velocity, mode='interval', interval_range_s=(4., 8.), params={
@@ -113,14 +113,14 @@ def configure_randomization(cfg):
     cfg.events = Force2RandomizationEventsCfg()
     cfg.actions.wbc_force.domain_randomization = True
     cfg.commands.motion.pose_range = {
-        'x': (-.05, .05), 'y': (-.05, .05), 'z': (-.01, .01),
-        'roll': (-.1, .1), 'pitch': (-.1, .1), 'yaw': (-.2, .2),
+        'x': (-.01, .01), 'y': (-.01, .01), 'z': (-.002, .002),
+        'roll': (-.02, .02), 'pitch': (-.02, .02), 'yaw': (-.04, .04),
     }
     cfg.commands.motion.velocity_range = {
-        'x': (-.5, .5), 'y': (-.5, .5), 'z': (-.2, .2),
-        'roll': (-.52, .52), 'pitch': (-.52, .52), 'yaw': (-.78, .78),
+        'x': (-.1, .1), 'y': (-.1, .1), 'z': (-.04, .04),
+        'roll': (-.1, .1), 'pitch': (-.1, .1), 'yaw': (-.15, .15),
     }
-    cfg.commands.motion.joint_position_range = (-.1, .1)
+    cfg.commands.motion.joint_position_range = (-.02, .02)
     cfg.actions.wbc_force.state_noise.enabled = True
     # The action term owns the shared measurement; no second independent draw
     # in ObservationManager. Critic and reward measurements remain clean.
