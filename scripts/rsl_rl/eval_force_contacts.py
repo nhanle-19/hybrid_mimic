@@ -137,10 +137,26 @@ def configure_nominal_evaluation(cfg):
 def configure_checkpoint_observations(cfg, saved):
     """Check layout compatibility; evaluation explicitly controls sensor noise."""
     removals = []
+    reference_updates = []
     for name in ('policy', 'critic'):
         group = getattr(cfg.observations, name)
         expected = normalized(saved['observations'][name])
         actual = normalized(group.to_dict())
+        # Restore the selected reference ablation from the saved training config.
+        # Only the two known layouts are selectable; offsets, scales, history,
+        # and every other observation field must still match exactly.
+        reference_module = 'whole_body_tracking.tasks.tracking.config.t1_wbc_force2.observations'
+        known_references = (reference_module+':reference_window', reference_module+':full_reference_window')
+        expected_reference = expected.get('reference', {}).get('func')
+        actual_reference = actual.get('reference', {}).get('func')
+        if (expected_reference != actual_reference
+                and expected_reference in known_references and actual_reference in known_references):
+            from whole_body_tracking.tasks.tracking.config.t1_wbc_force2.observations import (
+                reference_window, full_reference_window,
+            )
+            functions = dict(zip(known_references, (reference_window, full_reference_window)))
+            actual['reference']['func'] = expected_reference
+            reference_updates.append((group.reference, functions[expected_reference]))
         # The shared sensor reader preserves the old 59-value joint/root layout.
         # Only its source/noise changes; allow this known migration, keeping all
         # reference fields, histories, scales and network dimensions checked.
@@ -163,6 +179,8 @@ def configure_checkpoint_observations(cfg, saved):
             raise ValueError(f'Training/evaluation observations differ: {name}')
     for group in removals:
         delattr(group, 'reference_momentum')
+    for reference, function in reference_updates:
+        reference.func = function
 
 
 def configure_qp_rate(term, updates, decimation):

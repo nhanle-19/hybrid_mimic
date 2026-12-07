@@ -43,6 +43,7 @@ parser.add_argument('--qp_only', '--zero_policy', dest='zero_policy', action='st
 parser.add_argument('--force_full_contact', action='store_true',
                     help='ACC/AUTH QP-only diagnostic: allow all vertices. FORCE already uses caps without geometry gating.')
 cli_args.add_rsl_rl_args(parser)
+cli_args.add_reference_args(parser)
 AppLauncher.add_app_launcher_args(parser)
 args, hydra = parser.parse_known_args()
 toy_task = args.task.startswith('Toy-Standing-WBC-')
@@ -122,6 +123,7 @@ import whole_body_tracking.tasks
 @hydra_task_config(args.task, 'rsl_rl_cfg_entry_point')
 def main(env_cfg, agent_cfg):
     agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args)
+    cli_args.update_reference_cfg(env_cfg, args)
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = agent_cfg.seed
     env_cfg.commands.motion.motion_file = args.motion_file

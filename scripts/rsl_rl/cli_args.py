@@ -7,6 +7,23 @@ if TYPE_CHECKING:
     from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg
 
 
+def add_reference_args(parser: argparse.ArgumentParser):
+    parser.add_argument(
+        '--reference_mode', choices=('points', 'full'), default=None,
+        help='FORCE/FORCE2 lookahead: points (default) uses COM-relative sole corners; '
+             'full uses joint positions/velocities and root pose/velocities at every reference offset. '
+             'Changing modes requires a fresh policy; momentum inputs stay enabled.',
+    )
+
+
+def update_reference_cfg(env_cfg, args_cli: argparse.Namespace):
+    if args_cli.reference_mode is not None:
+        from whole_body_tracking.tasks.tracking.config.t1_wbc_force2.observations import configure_reference_mode
+
+        configure_reference_mode(env_cfg, args_cli.reference_mode)
+        print(f'[FORCE observations] reference_mode={args_cli.reference_mode}', flush=True)
+
+
 def add_rsl_rl_args(parser: argparse.ArgumentParser, *, include_wandb_path: bool = False):
     """Add RSL-RL arguments to the parser.
 

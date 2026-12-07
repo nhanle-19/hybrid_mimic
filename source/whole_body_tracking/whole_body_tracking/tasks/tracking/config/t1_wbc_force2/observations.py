@@ -1,4 +1,4 @@
-"""Current generalized reference, sole-point lookahead and momentum for FORCE2."""
+"""Selectable generalized/sole-point reference lookahead and momentum for FORCE2."""
 import torch
 
 
@@ -60,6 +60,38 @@ def _contact_reference(env, command, ids):
     return torch.cat((corner_position-com[:, :, None, None], corner_velocity), -1).flatten(2)
 
 
+def _root_reference(command, frames):
+    motion = command.motion
+    values = [motion.joint_pos[frames], motion.joint_vel[frames]]
+    for name in ('_body_pos_w', '_body_quat_w', '_body_lin_vel_w', '_body_ang_vel_w'):
+        values.append(getattr(motion, name)[:, command.robot_anchor_body_index][frames])
+    return torch.cat(values, dim=-1)
+
+
+def full_reference_window(env, offsets=(0, 1, 3, 5, 10)):
+    """Joint q/v and anchor pose/twist at every offset, 59 values per T1 frame.
+
+    Restore the earlier full generalized reference layout: frame-major joint
+    positions, joint velocities, root XYZ, WXYZ quaternion, world linear and
+    angular velocities. Future indices clamp within the selected motion clip.
+    """
+    command = env.command_manager.get_term('motion')
+    return _root_reference(command, _reference_indices(env, offsets)).flatten(1)
+
+
+def configure_reference_mode(cfg, mode):
+    """Switch both FORCE2 networks without changing offsets or other inputs."""
+    functions = {'points': reference_window, 'full': full_reference_window}
+    if mode not in functions:
+        raise ValueError(f'Unknown reference mode: {mode!r}; choose points or full')
+    groups = (cfg.observations.policy, cfg.observations.critic)
+    if any(getattr(getattr(group, 'reference', None), 'func', None) not in functions.values()
+           for group in groups):
+        raise ValueError('--reference_mode requires the current FORCE/FORCE2 observation layout')
+    for group in groups:
+        group.reference.func = functions[mode]
+
+
 def reference_window(env, offsets=(0, 1, 3, 5, 10)):
     """Keep current joints/root; expose only sole-point geometry at future offsets.
 
@@ -72,7 +104,6 @@ def reference_window(env, offsets=(0, 1, 3, 5, 10)):
     Clip endpoints clamp without changing the requested frame's layout.
     """
     command = env.command_manager.get_term('motion')
-    motion = command.motion
     ids = _reference_indices(env, offsets)
     future_columns = [column for column, offset in enumerate(offsets) if offset > 0]
     future = _contact_reference(env, command, ids[:, future_columns]) if future_columns else None
@@ -81,15 +112,19 @@ def reference_window(env, offsets=(0, 1, 3, 5, 10)):
     for column, offset in enumerate(offsets):
         frames = ids[:, column]
         if offset == 0:
-            values.extend((motion.joint_pos[frames], motion.joint_vel[frames]))
-            for name in ('_body_pos_w', '_body_quat_w', '_body_lin_vel_w', '_body_ang_vel_w'):
-                data = getattr(motion, name)[:, command.robot_anchor_body_index]
-                values.append(data[frames].flatten(1))
+            values.append(_root_reference(command, frames))
         else:
             values.append(future[:, future_index])
             future_index += 1
     return torch.cat(values, dim=-1)
 
+
+full_reference_window.export_metadata = {
+    'actor_reference_body_selection': 'anchor_only',
+    'actor_reference_layout': (
+        'frame_major:joint_pos,joint_vel,body_pos_w,body_quat_w_wxyz,body_lin_vel_w,body_ang_vel_w'),
+    'actor_reference_future_frame_size': 59,
+}
 
 # The ONNX consumer must assemble the same mixed-width reference window.
 reference_window.export_metadata = {

@@ -160,7 +160,42 @@ def test_current_only_reference_does_not_require_contact_model():
     assert observations.reference_window(env, offsets=(0,)).shape == (1, 59)
 
 
-def test_lookahead_clamps_within_each_motion_clip(tmp_path):
+@pytest.mark.parametrize('offsets', [(0, 1, 3, 5, 10), (10, 0, 1, 0), (1, 3)])
+def test_full_reference_keeps_joint_and_root_fields_at_every_offset(offsets):
+    motion = make_motion()
+    env = make_env(motion, [0, 10, 11])
+    del env.action_manager  # No contact/COM model or measured state is needed.
+    for name, _ in BODY_FIELDS:
+        getattr(motion, name)[:, :7] = float('nan')
+        getattr(motion, name)[:, 8:] = float('nan')
+    result = observations.full_reference_window(env, offsets=offsets)
+    assert result.shape == (3, 59*len(offsets))
+    for row, start in enumerate((0, 10, 11)):
+        for column, offset in enumerate(offsets):
+            frame = min(start+offset, 11)
+            expected = torch.cat((motion.joint_pos[frame], motion.joint_vel[frame],
+                                 *(getattr(motion, name)[frame, 7] for name, _ in BODY_FIELDS)))
+            torch.testing.assert_close(result[row, column*59:(column+1)*59], expected)
+    with pytest.raises(ValueError, match='nonnegative'):
+        observations.full_reference_window(env, offsets=(-1,))
+
+
+def test_full_reference_exposes_future_joint_changes_while_points_does_not():
+    env = make_env(make_motion(), [0])
+    motion = env.command_manager.get_term('motion').motion
+    points_before = observations.reference_window(env)
+    full_before = observations.full_reference_window(env)
+    motion.joint_pos[3, 4] += 7.
+    motion.joint_vel[5, 6] -= 9.
+    torch.testing.assert_close(observations.reference_window(env), points_before)
+    expected = full_before.clone()
+    expected[0, 2*59+4] += 7.
+    expected[0, 3*59+23+6] -= 9.
+    torch.testing.assert_close(observations.full_reference_window(env), expected)
+
+
+@pytest.mark.parametrize('mode', ['points', 'full'])
+def test_lookahead_clamps_within_each_motion_clip(tmp_path, mode):
     source = make_motion()
     for name, frames in [('a', slice(0, 3)), ('b', slice(3, 12))]:
         values = {key: getattr(source, key)[frames].numpy() for key in ('joint_pos', 'joint_vel')}
@@ -170,11 +205,18 @@ def test_lookahead_clamps_within_each_motion_clip(tmp_path):
                  body_names=np.asarray(BODY_NAMES))
     motion = MotionLibrary(tmp_path)
     env = make_env(motion, [1, 2, 3, 11])
-    result = observations.reference_window(env)
+    function = observations.reference_window if mode == 'points' else observations.full_reference_window
+    result = function(env)
     for row, start in enumerate((1, 2, 3, 11)):
         end = 2 if start < 3 else 11
         for i, offset in enumerate((1, 3, 5, 10)):
-            torch.testing.assert_close(result[row, 59+i*48:59+(i+1)*48], contact_frame(env, min(start+offset, end)))
+            frame = min(start+offset, end)
+            if mode == 'points':
+                torch.testing.assert_close(result[row, 59+i*48:59+(i+1)*48], contact_frame(env, frame))
+            else:
+                expected = torch.cat((motion.joint_pos[frame], motion.joint_vel[frame],
+                                     *(getattr(motion, name)[frame, 7] for name, _ in BODY_FIELDS)))
+                torch.testing.assert_close(result[row, (i+1)*59:(i+2)*59], expected)
 
 
 def test_force2_configuration_uses_contact_lookahead_for_both_networks():

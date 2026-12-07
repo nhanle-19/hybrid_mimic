@@ -30,10 +30,11 @@ class WBCForceRewardsCfg:
         'com_error_max': .05, 'sole_error_max': .05})
     # A failed attempt costs 5 points (5% of full-clip progress reward).
     failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
-    # Per full-swing corner: 7.5% * cap plus 2.5% for any positive cap,
+    # Match the measured swing-force weight to prioritize unloading.
+    # Per full-swing corner: 37.5% * cap plus 12.5% for any positive cap,
     # in frame-progress units. Lowering a cap outweighs the largest opposing
     # consistency/action-change slopes at fixed geometry and previous action.
-    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.1,
+    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.5,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
     # Penalize physical load during clear whole-foot swing. Linear to zero and

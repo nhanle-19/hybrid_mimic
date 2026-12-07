@@ -576,7 +576,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
-    assert config.swing_force.weight == -.1
+    assert config.swing_force.weight == -.5
     assert config.swing_contact_force.func is rewards.SwingContactForcePenalty
     assert config.swing_contact_force.weight == -.5
     assert config.swing_contact_force.params == {'swing_clearance': .005}

@@ -131,7 +131,7 @@ def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
     total = total.reshape(len(contexts), len(levels))
     assert (total[:, :-1] > total[:, 1:]).all()
     # Every first/last exact-zero transition has a meaningful immediate benefit.
-    assert (total[:, 0]-total[:, 1] > .02499).all()
+    assert (total[:, 0]-total[:, 1] > .12499).all()
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
@@ -150,7 +150,8 @@ def test_first_zero_improves_reward_with_other_caps_high_and_previous_action_fix
             term.previous.fill_(1.)
             term.valid.fill_(True)
         total += (term(env)/term.scale*cfg.weight).to(dtype)
-    assert total[1]-total[0] == pytest.approx(.025, abs=2e-6)
+    # Include the small continuous cost change across the sampled boundary.
+    assert total[1]-total[0] == pytest.approx(.125, abs=5e-6)
 
 
 def test_reference_tilt_allows_lower_edge_support_but_not_inverse_or_diagonal_splits(rewards, reward_config):

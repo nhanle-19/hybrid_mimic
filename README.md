@@ -582,7 +582,7 @@ Console actual-lift and tracking percentages pool the latest rollout's samples,
 whereas episode success uses each ended attempt's accumulated history. Rates
 are omitted (`n/a`) when their denominator is empty.
 Sampling, contact, cap, and reward diagnostics are reported across all motions.
-The actor receives 576 values:
+By default (`--reference_mode points`), the actor receives 576 values:
 59 current reference values, four future sole-corner frames of 48 values each,
 five measured-state frames of 59 values each, and a separate 30-value reference
 momentum block. That block contains linear XYZ followed by angular XYZ momentum
@@ -592,11 +592,47 @@ kg*m^2/s. The values reuse the QP's cached nominal-model reference dynamics,
 without measured robot state or randomized simulator inertials. All existing
 position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
+
+For the full future-reference ablation, pass **`--reference_mode full`**.
+Every selected frame `(0, 1, 3, 5, 10)` then contains all 23 joint positions,
+23 joint velocities, and root position, WXYZ orientation, linear velocity and
+angular velocity: 59 values per frame. This replaces the future COM-relative
+sole-corner inputs with the earlier generalized reference. Both actor and
+critic switch together. The separate momentum block and five measured-state
+frames remain, giving the actor **620 inputs**. Lookahead still clamps at each
+motion clip's endpoint. Rewards, including the `-0.5` swing-cap weight, keep
+their configured values.
+
+Start a fresh run when switching modes: the 576- and 620-input checkpoints
+cannot be resumed across layouts. For example, from the repository root:
+
+```bash
+conda activate hybridmimic
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/training_list \
+  --reference_mode full --num_envs 1024 --device cuda:0 --headless \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_full_reference agent.resume=false
+```
+
+The root launcher and `scripts/train_force*.sh` forward this option, including
+multi-GPU runs. `scripts/rsl_rl/play.py` and `scripts/rsl_rl/eval_wbc.py` accept
+the same flag; select the mode used for training. The contact evaluator and
+`scripts/eval_force_motion_suite.py` restore it automatically from the run's
+`params/env.yaml`, while still checking the other observation settings.
+Omitting the flag keeps the default points layout; `--reference_mode points`
+selects it explicitly.
+
 The critic receives the same reference momentum block along with its
 privileged inputs and all ten previous actions. FORCE reward terms are shared
 across clips: completion, failure termination, action change, foot-cap consistency, grounded-corner
 tangential velocity, gain deviation, sole-point position, and COM tracking.
-The swing-cap and measured swing-force terms have weights **-0.1** and **-0.5**;
+The swing-cap and measured swing-force terms both have weight **-0.5**,
+making swing-cap unloading a main reward priority;
 reference-contact false-zero protection is restored at **-0.1**.
 There is no force-gap, requested-force or
 excess-capacity penalty.
@@ -621,7 +657,7 @@ reference poses, tracking targets, and actual lift clearance above the physical
 floor retain their existing meaning. Restart training to load the correction;
 already-running processes and saved log values do not change.
 
-The swing-cap cost, enabled with weight **-0.10**, encourages the policy
+The swing-cap cost, enabled with weight **-0.50**, encourages the policy
 to remove unavailable support from the QP. With decoded corner cap `c_i` in
 `[0, 1]` and the smooth reference swing weight `s_i` (1–5 mm), its cost is:
 
@@ -637,10 +673,11 @@ costs 10% of frame progress, so zeroing all four grounded support corners costs
 at full reference swing. It penalizes exact zero only; a small positive cap can
 still provide insufficient support, so balance and tracking remain necessary.
 At full reference swing, each positive cap
-costs **7.5% times its magnitude plus 2.5% of frame progress**. Reaching exact
+costs **37.5% times its magnitude plus 12.5% of frame progress**. Reaching exact
 zero removes that corner's entire cost. Thus four tiny positive swing caps
-still cost about 10% of progress, while four zero caps cost nothing. Four caps
-at one cost 40%. The fixed part makes exact zero matter even near the boundary.
+still cost about 50% of progress, while four zero caps cost nothing. Four caps
+at one cost 200%. Matching reward weights does not imply equal contributions:
+the swing-cap cost sums over corners. The fixed part makes exact zero matter even near the boundary.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
 when a corner reaches exactly zero and can no longer supply QP force. It applies
@@ -740,9 +777,9 @@ New training is needed to assess its effect on learned motion.
 These three weights are balanced so lowering any one cap during **full
 whole-foot reference swing** improves their combined immediate reward, holding
 geometry and the previous action fixed. The capacity-cost slope is
-`0.10 * 0.75 = 0.075`; the largest opposing consistency and cap-change slopes
+`0.50 * 0.75 = 0.375`; the largest opposing consistency and cap-change slopes
 sum to `0.02 * 1.5 + 0.15 * 2/8 = 0.0675`. Reaching exact zero additionally
-saves 2.5% of frame progress. This property does not assert monotonic total
+saves 12.5% of frame progress. This property does not assert monotonic total
 return: changing actions can change balance, physical forces and later tracking.
 The 1–5 mm transition has weaker unloading pressure. Current weights are
 measured force -0.5, sole tracking -0.4, and COM -0.25; controller PD settings

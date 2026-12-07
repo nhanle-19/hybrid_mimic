@@ -28,11 +28,12 @@ def exporter(monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd", "wbc_authority"])
+@pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd", "wbc_force2_full", "wbc_authority"])
 @pytest.mark.parametrize("nominal", [False, True])
 def test_metadata_export(exporter, tmp_path, hybrid, nominal):
     learned_gains = hybrid == 'wbc_force2_pd'
-    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd')
+    full_reference = hybrid == 'wbc_force2_full'
+    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd', 'wbc_force2_full')
     if force2:
         hybrid = 'wbc_force'
     joints = [f"joint_{i}" for i in range(23)]
@@ -74,7 +75,7 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
                     source/'tasks/tracking/config/t1_wbc_force2/observations.py')
                 observations = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(observations)
-                reference.func = observations.reference_window
+                reference.func = observations.full_reference_window if full_reference else observations.reference_window
                 reference.params = {'offsets': (0, 1, 3, 5, 10)}
             actual = NS(history_length=5)
             env.observation_manager.active_terms['policy'] = ['reference', 'actual_state']
@@ -134,7 +135,13 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
         assert metadata["qp_contact_model"] == "sole_corners"
         assert metadata["qp_contact_point_definition"] == "stored_sole_vertices_in_foot_link_frame"
         assert metadata["contact_measurements_required"] == "False"
-        if force2:
+        if full_reference:
+            assert metadata['actor_reference_body_selection'] == 'anchor_only'
+            assert metadata['actor_reference_layout'] == (
+                'frame_major:joint_pos,joint_vel,body_pos_w,body_quat_w_wxyz,body_lin_vel_w,body_ang_vel_w')
+            assert metadata['actor_reference_future_frame_size'] == '59'
+            assert 'actor_reference_contact_point_order' not in metadata
+        elif force2:
             assert metadata['actor_reference_body_selection'] == 'offset_0:anchor_only;future_offsets:sole_corners'
             assert metadata['actor_reference_layout'] == (
                 'frame_major;offset_0:joint_pos,joint_vel,body_pos_w,body_quat_w_wxyz,body_lin_vel_w,body_ang_vel_w;'
@@ -144,6 +151,10 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
                 f'{side}_corner_{corner}' for side in ('left', 'right') for corner in range(4)]
             assert metadata['actor_reference_future_frame_size'] == '48'
             assert metadata['actor_reference_future_floor_clearance'] == 'False'
+        else:
+            assert metadata["actor_reference_body_selection"] == "anchor_only"
+            assert metadata["actor_reference_layout"] == "frame_major:joint_pos,joint_vel,body_pos_w,body_quat_w_wxyz,body_lin_vel_w,body_ang_vel_w"
+        if force2:
             assert metadata['actor_reference_momentum_layout'] == 'frame_major:linear_momentum_xyz,angular_momentum_xyz'
             assert [float(x) for x in metadata['actor_reference_momentum_frame_offsets'].split(',')] == [0, 1, 3, 5, 10]
             assert metadata['actor_reference_momentum_frame_size'] == '6'
@@ -151,9 +162,6 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
             assert metadata['actor_reference_angular_momentum_origin'] == 'reference_whole_body_com'
             assert metadata['actor_reference_momentum_units'] == 'linear:kg*m/s;angular:kg*m^2/s'
             assert metadata['actor_reference_momentum_source'] == 'nominal_qp_model:Ag(q_ref)@v_ref'
-        else:
-            assert metadata["actor_reference_body_selection"] == "anchor_only"
-            assert metadata["actor_reference_layout"] == "frame_major:joint_pos,joint_vel,body_pos_w,body_quat_w_wxyz,body_lin_vel_w,body_ang_vel_w"
         assert metadata["actor_inputs"] == ("reference_window,actual_state_history"
             + (",reference_momentum_window" if force2 else ""))
         assert [float(x) for x in metadata["actor_reference_frame_offsets"].split(",")] == [0, 1, 3, 5, 10]
