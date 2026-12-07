@@ -63,11 +63,95 @@ on the robot from the horizontal ground. The NN selects upper bounds; the QP
 chooses the predicted force within those bounds. These are hard inequalities in
 the QP, not force-target penalties or desired force commands.
 
-The foot-acceleration tracking objectives are omitted entirely. No stationary
-foot-acceleration equalities are added. Momentum, joint posture, pelvis
-orientation, and force/acceleration regularization remain. The separate swing
-task must have zero weight. The inherited contact-motion weight/gain config
-fields are unused by WBC-FORCE.
+The current FORCE/FORCE2 tasks use five objective terms: centroidal momentum-rate
+tracking, joint-posture acceleration tracking, pelvis-orientation tracking,
+acceleration regularization, and contact-force coefficient regularization.
+The desired momentum rate is:
+
+```text
+s = argmin_foot ||reference_foot_linear_velocity||
+linear_rate = 10 * (linear_momentum_ref - linear_momentum)
+            + mass * 40 * ((com_ref - foot_ref[s]) - (com - foot[s]))
+angular_rate = 15 * (angular_momentum_ref - angular_momentum)
+```
+
+Selection uses reference 3D linear speed, with exact ties choosing left. Both
+COM offsets use the same selected foot and world-aligned axes. No smoothing,
+hysteresis, or contact gate is applied. `relative_com_position_gain=40` controls
+this term; global COM-position feedback remains disabled (`com_position_gain=0`).
+Independent translations of the measured and reference robot leave it unchanged.
+The pelvis objective uses the original orientation PD target: gains 60/12 and
+weight 5. It tracks orientation and angular velocity, with no pelvis-position
+target and no added tilt correction inside the angular momentum target. These
+are controller settings, separate from the PPO COM/sole rewards. Current posture
+gains remain 225/30, or the configured policy adjustments to those gains.
+
+IMU orientation and gyro can provide pelvis feedback after frame alignment.
+Relative COM geometry needs joint kinematics and orientation, not a global
+position measurement. Momentum feedback still needs a velocity estimate. The
+actor still observes root position, so this is not yet a complete deployment
+state-estimation interface.
+
+Foot-acceleration tracking objectives are omitted entirely. Per the chosen
+learned force-cap contact model, no stationary foot-acceleration equalities are
+added. The restored pelvis objective extends the four-objective manuscript
+formulation; contact constraints retain FORCE's current behavior. The separate
+swing task must have zero weight. The inherited contact-motion weight/gain
+config fields are unused by WBC-FORCE.
+
+These defaults apply to future training launches. A running process retains its
+loaded controller; resuming under the new defaults changes its control dynamics.
+`scripts/rsl_rl/eval_force_contacts.py` restores recorded global/relative COM gains
+and pelvis weight before validation. Checkpoints missing a relative COM field
+use zero; earlier FORCE runs used global COM gain 40 and pelvis weight 5.
+The explicitly named legacy FORCE task and the separate ACC/AUTHORITY/crawl
+controllers retain their historical defaults.
+
+For an evaluation-only momentum-target experiment, pass
+`--com_position_gain 0 --relative_com_position_gain 0 --pelvis_weight 0 --momentum_rate_feedforward 1`
+to `scripts/rsl_rl/eval_force_contacts.py`. This adds the time derivative of
+reference momentum to the feedback target above, using central differences
+within each clip and one-sided endpoints, without filtering. It adds no
+COM-position or pelvis feedback. The option defaults to zero and does not
+change training defaults. Evaluation metadata records the scale, and the
+diagnostics retain reference momentum, its derivative, and the QP target.
+The same evaluator accepts `--linear_momentum_gain` and
+`--angular_momentum_gain` for explicit positive feedback-gain experiments;
+these overrides are recorded separately from the checkpoint's original gains.
+
+The evaluator also supports `--momentum_tilt_gain G` (default zero). This
+experimental target generator adds `G R (g_ref_body x g_body)` to the desired
+angular momentum rate, where `g_body = R.T [0, 0, 1]`. It compares body tilt
+relative to gravity, ignores absolute heading, and uses no position input.
+It does not add a pelvis objective or change learned caps. The gain has units
+of N m and bounds the correction magnitude. This is a candidate feedback law,
+not a validated deployment controller; the archived actor still observes
+world-frame root position. Evaluation metadata records the gain, and suite
+cache reuse rejects these experimental results.
+
+`--relative_com_position_gain G` overrides the production slower-reference-foot
+term for evaluation. `--relative_com_gain G` is a separate evaluation-only
+experiment for alternative anchors. Set `--relative_com_position_gain 0` when
+using it on a checkpoint with production relative feedback; the evaluator rejects
+double feedback. It adds
+`mass * G * ((com_ref - midpoint_ref) - (com - midpoint))` to the linear
+momentum rate. The midpoint averages both foot-link origins, including a
+swinging foot; it is not a support classifier or measured center of pressure.
+Independent global translations of the robot or reference leave this term
+unchanged. It needs model-based relative geometry and orientation, not global
+COM location. It defaults to zero, leaves contact behavior unchanged, and is
+recorded separately in evaluation metadata.
+
+With `--relative_com_anchor slower_reference_foot`, the same gain instead
+anchors both COM vectors to the foot with lower reference 3D linear speed.
+Selection uses the reference velocities only, and exact ties choose left.
+The per-frame selected indices are saved as `full_reference_com_anchor_index`.
+Optional `--relative_com_switch_margin 0.02` requires the other foot to be
+more than 0.02 m/s slower before switching. The reference-only selection history
+restarts at every clip boundary and is deterministic across resets. The default
+margin is zero (direct argmin). There is no height/contact gate: low speed alone
+does not prove contact. This option changes only the momentum target, not the
+learned caps or contact constraints.
 
 Friction-cone approximation, nonnegative point forces, floating-base dynamics,
 and joint torque bounds remain active. Two-foot FORCE keeps all four modeled
@@ -371,10 +455,13 @@ eight-output policy. This layout requires fresh FORCE training: earlier referenc
 with 236 or 1,432 actor inputs cannot be resumed into this layout.
 The ACC and AUTHORITY observation layouts retain their existing dimensions.
 
-The shared controller defaults are posture gains 1600/40 with weight 0.1,
+The historical legacy controller defaults are posture gains 1600/40 with weight 0.1,
 CoM position gain 40, linear/angular momentum gains 10/15, momentum weights
-`[1, 1, 1, 10, 10, 10]`, and pelvis gains 60/12 with weight 5. Two-foot training
-and eight-region crawl replay read the same FORCE configuration. Motion-specific
+`[1, 1, 1, 10, 10, 10]`, and pelvis gains 60/12 with weight 5. Legacy two-foot
+training and eight-region crawl replay read that configuration. Current
+FORCE/FORCE2 uses posture gains 225/30, global COM-position gain 0, relative
+COM-position gain 40 (slower reference foot), and pelvis weight 5 with gains
+60/12, with the same momentum gains and weights. Motion-specific
 gain overrides are unnecessary; their different contact handling and physical
 limits are separate from these gains. See the
 [validation and training command](../README.md#shared-force-defaults-measured-scope).

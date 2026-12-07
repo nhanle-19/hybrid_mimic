@@ -91,6 +91,14 @@ def main():
                 raise ValueError('Existing results belong to a different checkpoint or reference')
             if meta.get('controller_overrides', {}) != overrides:
                 raise ValueError('Existing results use different controller overrides')
+            if meta.get('qp_updates_per_policy', 1) != 1:
+                raise ValueError('Existing results use a different QP update rate')
+            if meta.get('momentum_rate_feedforward_scale', 0.) != 0:
+                raise ValueError('Existing results use different momentum-rate feedforward')
+            if meta.get('momentum_tilt_gain', 0.) != 0:
+                raise ValueError('Existing results use different momentum tilt feedback')
+            if meta.get('relative_com_gain', 0.) != 0:
+                raise ValueError('Existing results use different relative COM feedback')
             if meta.get('state_noise_mode', 'none') != args.state_noise:
                 raise ValueError('Existing results use different state noise')
             if meta.get('manual_labels_sha256') != manual_hash:

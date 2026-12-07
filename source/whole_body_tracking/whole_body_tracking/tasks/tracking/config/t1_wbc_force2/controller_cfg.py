@@ -1,10 +1,16 @@
-"""FORCE2 posture defaults and bounded policy gain adjustments."""
+"""Relative balance feedback, pelvis orientation, and bounded posture gains."""
 from isaaclab.utils import configclass
 from ..t1_wbc_acc.controller_cfg import T1WBCACCControllerCfg
 
 
 @configclass
 class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
+    # Global COM position is unavailable at deployment. Anchor COM feedback to
+    # the foot with lower reference linear speed, using the same foot on both
+    # sides. Pelvis orientation/angular velocity can come from the IMU.
+    com_position_gain: float = 0.
+    relative_com_position_gain: float = 40.
+    pelvis_weight: float = 5.
     posture_position_gain: float = 225.
     posture_velocity_gain: float = 30.
     learned_posture_gains: bool = True

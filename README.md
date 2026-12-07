@@ -852,6 +852,45 @@ previous runs with the 10-second timeout truncated clips longer than 500 frames.
 Clip completion still uses the framework's `time_out=True` flag for PPO
 bootstrapping; that flag marks a successful reference boundary, not a time limit.
 
+#### FORCE QP objectives
+
+Current FORCE/FORCE2 uses momentum-rate tracking, joint-posture acceleration
+tracking, pelvis-orientation tracking, acceleration regularization, and
+force-coefficient regularization. The momentum target retains linear/angular
+momentum-error gains 10/15 and adds relative COM feedback with gain 40:
+
+```text
+s = argmin_foot ||reference_foot_linear_velocity||  # 3D speed, ties choose left
+linear_rate = 10 * (linear_momentum_ref - linear_momentum)
+            + mass * 40 * ((com_ref - foot_ref[s]) - (com - foot[s]))
+angular_rate = 15 * (angular_momentum_ref - angular_momentum)
+```
+
+Both COM offsets use the same selected foot and world-aligned axes. There is
+no anchor smoothing or contact gate. `com_position_gain=0` disables global
+COM-position feedback; `relative_com_position_gain=40` sets the relative term.
+The restored pelvis objective uses weight **5** and orientation/angular-velocity
+gains **60/12**. It is a separate acceleration objective, not an extra tilt term
+in the desired angular momentum rate. This adds orientation tracking to the
+four-objective manuscript formulation. IMU orientation/gyro can supply the
+pelvis inputs; relative COM geometry can be reconstructed from joint kinematics
+and orientation without global translation. Momentum still needs a velocity
+estimate. Learned force caps and the existing contact constraints are retained.
+PPO COM/sole rewards are separate and retain their configured values.
+
+The change applies to new launches; an already running process keeps its loaded
+controller. Resuming an old policy under these defaults changes its controller
+and is a new training condition. For reproducible checkpoint evaluation,
+`scripts/rsl_rl/eval_force_contacts.py` restores saved global/relative COM gains
+and pelvis weight; checkpoints without a relative COM field use zero. Generic
+`play.py` uses launch defaults, so replaying an older FORCE policy requires all
+of its saved controller settings. For older runs with global COM gain 40 and
+pelvis weight 5, include `env.actions.wbc_force.controller.com_position_gain=40.0`,
+`env.actions.wbc_force.controller.relative_com_position_gain=0.0`, and
+`env.actions.wbc_force.controller.pelvis_weight=5.0`. Policy observations still
+include root position; these QP changes do not make the entire deployed policy
+independent of position estimates.
+
 #### FORCE policy tracking gains
 
 FORCE, FORCE2 and FORCE2-DR use **10 policy outputs**: the existing eight sole-corner

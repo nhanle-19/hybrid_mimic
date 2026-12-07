@@ -47,23 +47,61 @@ def rotation_log(r):
     return torch.where((cosine < -0.999999)[..., None], axis*angle[..., None], regular)
 
 
+def relative_com_momentum_rate(state, reference, gain, anchor='slower_reference_foot'):
+    """COM feedback independent of the robot's/reference's global translations.
+
+    Training selects the foot with lower reference 3D linear speed (left on
+    exact ties). Evaluation may explicitly supply a precomputed anchor history
+    or use the midpoint. This changes neither contact masks nor force caps.
+    """
+    if anchor not in ('midpoint', 'slower_reference_foot'):
+        raise ValueError('Unknown relative COM anchor')
+    if anchor == 'slower_reference_foot':
+        if 'com_anchor_index' in reference:
+            selected = reference['com_anchor_index']
+        else:
+            speed_squared = torch.stack([reference['frames'][foot]['velocity'][:, :3].square().sum(-1)
+                                         for foot in FEET], -1)
+            selected = speed_squared.argmin(-1)
+    def relative(value):
+        if anchor == 'midpoint':
+            position = sum(value['frames'][foot]['position'] for foot in FEET)/2
+        else:
+            positions = torch.stack([value['frames'][foot]['position'] for foot in FEET], 1)
+            position = positions.gather(1, selected[:, None, None].expand(-1, 1, 3)).squeeze(1)
+        return value['com']-position
+    linear = state['mass']*gain*(relative(reference)-relative(state))
+    return torch.cat((linear, torch.zeros_like(linear)), -1)
+
+
 def reference_tasks(state, ref, action, cfg, active, posture_gains=None):
     nj = state['M'].shape[-1]-6
     desired_linear = ref['momentum'][:, :3]
     desired_angular = ref['momentum'][:, 3:]
-    rate = torch.cat((state['mass']*cfg.com_position_gain*(ref['com']-state['com'])+
-                      cfg.linear_momentum_gain*(desired_linear-state['momentum'][:, :3]),
+    linear_rate = cfg.linear_momentum_gain*(desired_linear-state['momentum'][:, :3])
+    # Global COM-position feedback remains optional for legacy/ACC replay.
+    # FORCE instead uses COM relative to the same selected foot on each robot.
+    if cfg.com_position_gain:
+        linear_rate = linear_rate+state['mass']*cfg.com_position_gain*(ref['com']-state['com'])
+    rate = torch.cat((linear_rate,
                       cfg.angular_momentum_gain*(desired_angular-state['momentum'][:, 3:])), -1)
+    if getattr(cfg, 'relative_com_position_gain', 0.):
+        rate = rate+relative_com_momentum_rate(state, ref, cfg.relative_com_position_gain)
+    # Optional reference-rate feedforward. References without it retain the
+    # original feedback-only behavior (including archived checkpoint replay).
+    if 'momentum_rate' in ref:
+        rate = rate+ref['momentum_rate']
     kp = cfg.posture_position_gain if posture_gains is None else posture_gains[:, 0:1]
     kd = cfg.posture_velocity_gain if posture_gains is None else posture_gains[:, 1:2]
     target = kp*(ref['q'][:, 7:]-state['q'][:, 7:])
     target += kd*(ref['v'][:, 6:]-state['v'][:, 6:])
     identity = torch.eye(nj+6, device=action.device, dtype=action.dtype)[6:].expand(len(action), -1, -1)
     tasks = [(identity, target, cfg.posture_weight)]
-    pelvis, desired = state['frames']['Trunk'], ref['frames']['Trunk']
-    angular = cfg.pelvis_position_gain*rotation_log(desired['rotation']@pelvis['rotation'].transpose(-1, -2))
-    angular += cfg.pelvis_velocity_gain*(desired['velocity'][:, 3:]-pelvis['velocity'][:, 3:])
-    tasks.append((pelvis['J'][:, 3:], angular-pelvis['bias'][:, 3:], cfg.pelvis_weight))
+    if cfg.pelvis_weight:
+        pelvis, desired = state['frames']['Trunk'], ref['frames']['Trunk']
+        angular = cfg.pelvis_position_gain*rotation_log(desired['rotation']@pelvis['rotation'].transpose(-1, -2))
+        angular += cfg.pelvis_velocity_gain*(desired['velocity'][:, 3:]-pelvis['velocity'][:, 3:])
+        tasks.append((pelvis['J'][:, 3:], angular-pelvis['bias'][:, 3:], cfg.pelvis_weight))
     if cfg.swing_weight:
         for i, foot in enumerate(FEET):
             current, desired = state['frames'][foot], ref['frames'][foot]

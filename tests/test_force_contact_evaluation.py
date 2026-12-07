@@ -13,6 +13,52 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize('updates', [1, 2, 5, 10])
+def test_evaluation_qp_rate_holds_action_and_refreshes_state(updates):
+    tree = ast.parse((ROOT/'scripts/rsl_rl/eval_force_contacts.py').read_text())
+    helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == 'configure_qp_rate')
+    namespace = {}
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), '<qp_rate>', 'exec'), namespace)
+
+    class Controller:
+        _qp_update_pending = False
+        state = 0
+
+        def process_actions(self, action):
+            self.action = action
+            self._qp_update_pending = True
+
+        def apply_actions(self):
+            if self._qp_update_pending:
+                solves.append((self.action, self.state))
+                self._qp_update_pending = False
+
+    term, solves = Controller(), []
+    original_apply = term.apply_actions
+    namespace['configure_qp_rate'](term, updates, 10)
+    if updates == 1:
+        assert term.apply_actions == original_apply
+    for action in ('first', 'second'):
+        term.process_actions(action)
+        for _ in range(10):
+            term.apply_actions()
+            term.state += 1  # Physics advances even while the policy action is held.
+    assert solves == [(action, offset+substep)
+                      for action, offset in (('first', 0), ('second', 10))
+                      for substep in range(0, 10, 10//updates)]
+    # Restart the substep schedule on each new policy action, even after an
+    # interrupted interval, without waiting for a global-clock alignment.
+    term.process_actions('interrupted')
+    term.apply_actions()
+    term.state += 1
+    term.process_actions('reset')
+    term.apply_actions()
+    assert solves[-1] == ('reset', 21)
+    with pytest.raises(ValueError, match='positive divisor'):
+        namespace['configure_qp_rate'](Controller(), 3, 10)
+
+
 def load(name):
     spec = importlib.util.spec_from_file_location(name, ROOT/'scripts'/f'{name}.py')
     module = importlib.util.module_from_spec(spec)
@@ -140,6 +186,31 @@ def test_task_selects_its_checkpoint_and_checks_archived_results(tmp_path, monke
     assert len(calls) == 1 and '--checkpoint' not in calls[0]
     metadata = output/'motion/run.json'
     saved = json.loads(metadata.read_text())
+    saved['qp_updates_per_policy'] = 2
+    metadata.write_text(json.dumps(saved))
+    calls.clear()
+    with pytest.raises(ValueError, match='different QP update rate'):
+        suite.main()
+    assert not calls
+    saved.pop('qp_updates_per_policy')
+    saved['momentum_rate_feedforward_scale'] = 1.
+    metadata.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='different momentum-rate feedforward'):
+        suite.main()
+    assert not calls
+    saved.pop('momentum_rate_feedforward_scale')
+    saved['momentum_tilt_gain'] = 60.
+    metadata.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='different momentum tilt feedback'):
+        suite.main()
+    assert not calls
+    saved.pop('momentum_tilt_gain')
+    saved['relative_com_gain'] = 40.
+    metadata.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='different relative COM feedback'):
+        suite.main()
+    assert not calls
+    saved.pop('relative_com_gain')
     saved.pop('task')  # Historical FORCE evaluations did not record the task.
     metadata.write_text(json.dumps(saved))
     calls.clear()

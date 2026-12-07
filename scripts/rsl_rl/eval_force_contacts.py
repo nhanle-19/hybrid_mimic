@@ -26,14 +26,57 @@ parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none
 parser.add_argument('--manual_labels', type=Path, help='Archived annotations.npz raw caps; checkpoint supplies configuration only.')
 parser.add_argument('--posture_kp', type=float, help='Explicit evaluation-only posture position gain.')
 parser.add_argument('--posture_kd', type=float, help='Explicit evaluation-only posture velocity gain.')
+parser.add_argument('--linear_momentum_gain', type=float, help='Evaluation-only linear momentum error gain.')
+parser.add_argument('--angular_momentum_gain', type=float, help='Evaluation-only angular momentum error gain.')
+parser.add_argument('--com_position_gain', type=float,
+                    help='Evaluation-only global COM-position gain; 0 disables global-position feedback.')
+parser.add_argument('--relative_com_position_gain', type=float,
+                    help='Override production COM feedback relative to the slower reference foot (0 disables).')
+parser.add_argument('--pelvis_weight', type=float,
+                    help='Evaluation-only pelvis-orientation objective weight; 0 removes the task.')
+parser.add_argument('--momentum_rate_feedforward', type=float, default=0.,
+                    help='Evaluation-only scale for clip-local reference momentum-rate feedforward (0 disables, 1 is full).')
+parser.add_argument('--momentum_tilt_gain', type=float, default=0.,
+                    help='Evaluation-only angular momentum-rate correction from body gravity-direction error, in N m (0 disables).')
+parser.add_argument('--relative_com_gain', type=float, default=0.,
+                    help='Evaluation-only COM feedback relative to a foot anchor, in s^-2 (0 disables).')
+parser.add_argument('--relative_com_anchor', choices=('midpoint', 'slower_reference_foot'), default='midpoint',
+                    help='Choose both feet midpoint or the reference foot with smaller 3D linear speed.')
+parser.add_argument('--relative_com_switch_margin', type=float, default=0.,
+                    help='Reference speed advantage required to switch the slower-foot anchor, in m/s; 0 uses direct argmin.')
+parser.add_argument('--qp_updates_per_policy', type=int, default=1,
+                    help='Evaluation-only QP solves per held policy action; must divide physics decimation.')
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 if args.state_noise != 'none' and 'LEGACY' in args.task:
     parser.error('Shared state noise requires FORCE/FORCE2, not archived LEGACY tasks')
+if args.qp_updates_per_policy < 1:
+    parser.error('QP updates per policy must be positive')
+if args.qp_updates_per_policy > 1 and args.state_noise != 'none':
+    parser.error('Multiple QP updates require nominal state readings; noisy readings are cached per policy step')
 controller_overrides = {key: value for key, value in (
-    ('posture_position_gain', args.posture_kp), ('posture_velocity_gain', args.posture_kd)) if value is not None}
+    ('posture_position_gain', args.posture_kp), ('posture_velocity_gain', args.posture_kd),
+    ('linear_momentum_gain', args.linear_momentum_gain),
+    ('angular_momentum_gain', args.angular_momentum_gain)) if value is not None}
 if any(not math.isfinite(value) or value <= 0 for value in controller_overrides.values()):
-    parser.error('Posture gains must be finite and positive')
+    parser.error('Posture and momentum gains must be finite and positive')
+feedback_overrides = {key: value for key, value in (
+    ('com_position_gain', args.com_position_gain),
+    ('relative_com_position_gain', args.relative_com_position_gain),
+    ('pelvis_weight', args.pelvis_weight)) if value is not None}
+if any(not math.isfinite(value) or value < 0 for value in feedback_overrides.values()):
+    parser.error('COM-position gain and pelvis weight must be finite and nonnegative')
+controller_overrides.update(feedback_overrides)
+if not math.isfinite(args.momentum_rate_feedforward) or args.momentum_rate_feedforward < 0:
+    parser.error('Momentum-rate feedforward scale must be finite and nonnegative')
+if not math.isfinite(args.momentum_tilt_gain) or args.momentum_tilt_gain < 0:
+    parser.error('Momentum tilt gain must be finite and nonnegative')
+if not math.isfinite(args.relative_com_gain) or args.relative_com_gain < 0:
+    parser.error('Relative COM gain must be finite and nonnegative')
+if not math.isfinite(args.relative_com_switch_margin) or args.relative_com_switch_margin < 0:
+    parser.error('Relative COM switch margin must be finite and nonnegative')
+if args.relative_com_switch_margin and (args.relative_com_anchor != 'slower_reference_foot' or args.relative_com_gain == 0):
+    parser.error('A switch margin requires enabled slower-reference-foot COM feedback')
 launcher = AppLauncher(args, fast_shutdown=False)
 app = launcher.app
 
@@ -46,7 +89,8 @@ from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 from rsl_rl.runners import OnPolicyRunner
 import whole_body_tracking.tasks  # noqa: F401
 from whole_body_tracking.tasks.tracking.config.t1_wbc_acc.motion import WBCACCSinglePassMotion
-from whole_body_tracking.utils.wbc_acc_contact_policy import FEET, sole_vertices
+from whole_body_tracking.utils.wbc_acc_contact_policy import FEET, sole_vertices, finite_difference
+from whole_body_tracking.utils.wbc_acc_gpu_control import relative_com_momentum_rate
 from whole_body_tracking.utils.wbc_contact_mapping import decode_force_values
 
 
@@ -121,6 +165,161 @@ def configure_checkpoint_observations(cfg, saved):
         delattr(group, 'reference_momentum')
 
 
+def configure_qp_rate(term, updates, decimation):
+    """Re-solve from fresh state within a held action, only in this evaluator.
+
+    Neither policy inference nor reference advancement is called here. The
+    original apply_actions reads the current state and applies each new torque.
+    """
+    if updates < 1 or decimation % updates:
+        raise ValueError('QP updates per policy must be a positive divisor of decimation')
+    if updates == 1:
+        return
+    process, apply = term.process_actions, term.apply_actions
+    stride, substep = decimation // updates, 0
+
+    def process_actions(actions):
+        nonlocal substep
+        substep = 0
+        process(actions)
+
+    def apply_actions():
+        nonlocal substep
+        if substep % stride == 0:
+            term._qp_update_pending = True
+        apply()
+        substep += 1
+
+    term.process_actions, term.apply_actions = process_actions, apply_actions
+
+
+def configure_momentum_feedforward(term, motion, scale):
+    """Opt-in reference derivative, without COM-position or pose feedback."""
+    if not math.isfinite(scale) or scale < 0:
+        raise ValueError('Momentum-rate feedforward scale must be finite and nonnegative')
+    if scale == 0:
+        return
+    original = term._reference_states
+
+    def reference_states():
+        original()
+        momentum = term.references['momentum']
+        rate = torch.cat([finite_difference(momentum[start:end], 1./float(motion.fps))
+                          for start, end in motion.clip_slices])
+        if rate.shape != momentum.shape or not bool(torch.isfinite(rate).all()):
+            raise ValueError('Invalid reference momentum-rate feedforward')
+        term.references['momentum_rate'] = scale*rate
+
+    term._reference_states = reference_states
+    if term.references is not None:
+        term._reference_states()
+
+
+def tilt_momentum_rate(state, reference, gain):
+    """Bounded roll/pitch correction; no position or absolute heading error.
+
+    R.T @ world_up is the gravity direction expressed in body coordinates.
+    Comparing those vectors ignores the reference heading. Transform the
+    correction back to the QP's world axes; its world vertical component is zero.
+    This is a candidate target generator, not an exact angular-inertia model.
+    """
+    current = state['frames']['Trunk']['rotation']
+    desired = reference['frames']['Trunk']['rotation']
+    local_error = torch.cross(desired[:, 2, :], current[:, 2, :], dim=-1)
+    angular = gain*(current@local_error[..., None]).squeeze(-1)
+    return torch.cat((torch.zeros_like(angular), angular), -1)
+
+
+def configure_momentum_tilt(term, gain):
+    """Modify only the desired momentum rate, leaving QP tasks/caps unchanged."""
+    if not math.isfinite(gain) or gain < 0:
+        raise ValueError('Momentum tilt gain must be finite and nonnegative')
+    if gain == 0:
+        return
+    original = term.solver.solve
+
+    def solve(state, reference, *positional, **keyword):
+        reference = dict(reference)
+        correction = tilt_momentum_rate(state, reference, gain)
+        reference['momentum_rate'] = reference.get('momentum_rate', 0.)+correction
+        return original(state, reference, *positional, **keyword)
+
+    term.solver.solve = solve
+
+
+def reference_support_indices(velocities, clip_slices, switch_margin):
+    """Reference-only anchor history, restarted independently at each clip."""
+    if not math.isfinite(switch_margin) or switch_margin < 0:
+        raise ValueError('Relative COM switch margin must be finite and nonnegative')
+    speeds = velocities[..., :3].norm(dim=-1)
+    indices = speeds.argmin(-1)
+    if switch_margin == 0:
+        return indices
+    # Precompute once on CPU; avoid frame-by-frame GPU synchronization.
+    speeds_cpu, selected = speeds.cpu(), indices.cpu().clone()
+    for start, end in clip_slices:
+        if end <= start:
+            continue
+        previous = int(selected[start])
+        for frame in range(start+1, end):
+            other = 1-previous
+            if speeds_cpu[frame, other]+switch_margin < speeds_cpu[frame, previous]:
+                previous = other
+            selected[frame] = previous
+    return selected.to(device=velocities.device)
+
+
+def configure_relative_com(term, gain, anchor='midpoint', *, motion=None, switch_margin=0.):
+    if not math.isfinite(gain) or gain < 0:
+        raise ValueError('Relative COM gain must be finite and nonnegative')
+    if anchor not in ('midpoint', 'slower_reference_foot'):
+        raise ValueError('Unknown relative COM anchor')
+    if not math.isfinite(switch_margin) or switch_margin < 0:
+        raise ValueError('Relative COM switch margin must be finite and nonnegative')
+    if switch_margin and (anchor != 'slower_reference_foot' or motion is None or gain == 0):
+        raise ValueError('A switch margin requires enabled slower-foot feedback and motion clip boundaries')
+    if gain == 0:
+        return
+    if switch_margin:
+        original_reference_states = term._reference_states
+
+        def reference_states():
+            original_reference_states()
+            velocities = torch.stack([term.references['frames'][foot]['velocity'] for foot in FEET], 1)
+            term.references['com_anchor_index'] = reference_support_indices(
+                velocities, motion.clip_slices, switch_margin)
+
+        term._reference_states = reference_states
+        if term.references is not None:
+            term._reference_states()
+    original = term.solver.solve
+
+    def solve(state, reference, *positional, **keyword):
+        reference = dict(reference)
+        correction = relative_com_momentum_rate(state, reference, gain, anchor)
+        reference['momentum_rate'] = reference.get('momentum_rate', 0.)+correction
+        return original(state, reference, *positional, **keyword)
+
+    term.solver.solve = solve
+
+
+def configure_checkpoint_feedback(controller, saved_controller):
+    """Restore recorded feedback independently of current training defaults.
+
+    Archived checkpoints without relative COM feedback must retain gain zero.
+    Normalize only controllers declaring that field, preserving legacy schemas.
+    """
+    names = ['com_position_gain', 'pelvis_weight']
+    if hasattr(controller, 'relative_com_position_gain') or 'relative_com_position_gain' in saved_controller:
+        saved_controller.setdefault('relative_com_position_gain', 0.)
+        names.append('relative_com_position_gain')
+    for name in names:
+        value = saved_controller[name]
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f'Invalid training controller setting: {name}={value}')
+        setattr(controller, name, value)
+
+
 def main():
     task = args.task
     cfg = load_cfg_from_registry(task, 'env_cfg_entry_point')
@@ -131,6 +330,8 @@ def main():
         fps = float(motion['fps'].item())
     if frame_count < 2 or not np.isclose(fps * cfg.sim.dt * cfg.decimation, 1.):
         raise ValueError('A nonempty clip at the policy frequency is required')
+    if cfg.decimation % args.qp_updates_per_policy:
+        raise ValueError('QP updates per policy must divide physics decimation')
     manual_actions, manual_metadata = None, None
     if args.manual_labels:
         from manual_wbc_schedule import load_force_annotations
@@ -142,6 +343,7 @@ def main():
     # Archived eight-output FORCE2 runs predate gain control. Restore their
     # interface explicitly; modern runs may also configure a different range.
     saved_controller = normalized(saved['actions']['wbc_force']['controller'])
+    configure_checkpoint_feedback(cfg.actions.wbc_force.controller, saved_controller)
     if hasattr(cfg.actions.wbc_force.controller, 'learned_posture_gains'):
         for name, default in (('learned_posture_gains', False), ('posture_gain_relative_range', .5)):
             value = saved_controller.setdefault(name, default)
@@ -167,6 +369,9 @@ def main():
     training_controller = saved_controller.copy()
     for key, value in controller_overrides.items():
         setattr(cfg.actions.wbc_force.controller, key, value)
+    if args.relative_com_gain and getattr(cfg.actions.wbc_force.controller, 'relative_com_position_gain', 0.):
+        raise ValueError('Experimental relative COM feedback would duplicate production feedback; '
+                         'pass --relative_com_position_gain 0 to use --relative_com_gain')
     evaluation_controller = normalized(cfg.actions.wbc_force.controller.to_dict())
     if controller_overrides:
         print('[CONTACT EVAL] Explicit controller overrides: '+json.dumps(controller_overrides), flush=True)
@@ -201,7 +406,12 @@ def main():
     records, completed, reason = [], False, ''
     terminations = {name: 0 for name in base.termination_manager.active_terms}
     term = base.action_manager.get_term('wbc_force')
+    configure_qp_rate(term, args.qp_updates_per_policy, cfg.decimation)
     command = base.command_manager.get_term('motion')
+    configure_momentum_feedforward(term, command.motion, args.momentum_rate_feedforward)
+    configure_momentum_tilt(term, args.momentum_tilt_gain)
+    configure_relative_com(term, args.relative_com_gain, args.relative_com_anchor,
+                           motion=command.motion, switch_margin=args.relative_com_switch_margin)
     full_reference = {}
     try:
         obs, _ = env.reset()
@@ -219,6 +429,14 @@ def main():
                 full_reference['full_reference_foot_'+field] = array(torch.stack(
                     [term.references['frames'][foot][field] for foot in FEET], 1))
             full_reference['full_reference_q'] = array(term.references['q'])
+            full_reference['full_reference_momentum'] = array(term.references['momentum'])
+            if args.relative_com_anchor == 'slower_reference_foot' or evaluation_controller.get('relative_com_position_gain', 0.):
+                velocities = torch.stack([term.references['frames'][foot]['velocity'] for foot in FEET], 1)
+                indices = reference_support_indices(velocities, command.motion.clip_slices,
+                                                    args.relative_com_switch_margin)
+                full_reference['full_reference_com_anchor_index'] = array(indices)
+            if 'momentum_rate' in term.references:
+                full_reference['full_reference_momentum_rate'] = array(term.references['momentum_rate'])
             full_reference['sole_vertices'] = array(sole_vertices(base.device, torch.float64))
             for step in range(frame_count):
                 if not app.is_running():
@@ -238,6 +456,8 @@ def main():
                            actual_v=array(state['v'][0]), controller_q=array(controller_state['q'][0]),
                            controller_v=array(controller_state['v'][0]), actual_com=array(state['com'][0]),
                            reference_com=array(term.references['com'][frame]),
+                           actual_momentum=array(state['momentum'][0]),
+                           reference_momentum=array(term.references['momentum'][frame]),
                            pre_ground_force=array(term._gpu_ground_forces()[0]),
                            body_contact_force=array(base.scene.sensors['contact_forces'].data.net_forces_w[0]))
                 for field in ('position', 'rotation', 'velocity'):
@@ -273,6 +493,26 @@ def main():
             expected_frames=frame_count, attempted_frames=len(records), completed=completed,
             failure_reason=reason, terminations=terminations, seed=args.seed,
             deterministic=True, policy_dt_s=1/fps, physics_dt_s=cfg.sim.dt,
+            qp_updates_per_policy=args.qp_updates_per_policy,
+            qp_dt_s=base.step_dt/args.qp_updates_per_policy,
+            training_qp_rate_matches=args.qp_updates_per_policy == 1,
+            momentum_rate_feedforward_scale=args.momentum_rate_feedforward,
+            momentum_rate_feedforward_method='clip-local central differences; one-sided endpoints; no filtering',
+            momentum_tilt_gain=args.momentum_tilt_gain,
+            momentum_tilt_method='R_actual cross(R_reference.T world_up, R_actual.T world_up); angular momentum rate only',
+            relative_com_gain=args.relative_com_gain,
+            relative_com_anchor_mode=args.relative_com_anchor,
+            relative_com_switch_margin_m_s=args.relative_com_switch_margin,
+            relative_com_anchor=('Unweighted midpoint of both foot-link origins, including a swinging foot'
+                if args.relative_com_anchor == 'midpoint' else
+                'Lower reference 3D linear speed; same foot for actual and reference; initial ties choose left; optional switch margin'),
+            production_relative_com_anchor=('slower_reference_foot'
+                if evaluation_controller.get('relative_com_position_gain', 0.) else None),
+            training_momentum_target_matches=(args.momentum_rate_feedforward == 0 and args.momentum_tilt_gain == 0
+                and args.relative_com_gain == 0 and all(
+                    training_controller.get(key, 0.) == evaluation_controller.get(key, 0.)
+                    for key in ('com_position_gain', 'relative_com_position_gain',
+                                'linear_momentum_gain', 'angular_momentum_gain'))),
             training_episode_length_s=float(saved['episode_length_s']), evaluation_episode_length_s=cfg.episode_length_s,
             training_controller_matches=training_controller == evaluation_controller,
             controller_overrides=controller_overrides, training_controller=training_controller,
@@ -287,12 +527,19 @@ def main():
             manual_labels_metadata=manual_metadata,
             contact_policy=('Unmodified learned caps, no geometry gate or manual schedule' if args.manual_labels is None
                             else 'Archived manual raw caps with current controller gains and force maxima; no learned policy or geometry gate'),
-            measurement='Pre-step kinematics; diagnostic wrench at first physics substep; post forces at last substep. Reset samples excluded.',
+            measurement='Pre-policy-step kinematics; diagnostic wrench at first physics substep after each QP solve; post forces at last policy substep. Reset samples excluded.',
             simulation_device=base.device, torso_guards=True, reference_wrap=False)
         if term.records:
             term.save_diagnostics(output, completed=completed, failure_reason=reason)
             with np.load(output, allow_pickle=False) as archive:
                 data = dict(archive)
+            # QP records and audit records have different lengths at higher
+            # rates. Preserve both and explicitly identify their time bases.
+            ticks = np.rint(data['time']/cfg.sim.dt).astype(np.int64)
+            data.update(qp_dt=np.asarray(base.step_dt/args.qp_updates_per_policy),
+                        policy_dt=np.asarray(base.step_dt),
+                        qp_policy_frame=ticks//cfg.decimation,
+                        qp_physics_substep=ticks % cfg.decimation)
             data.update(full_reference)
             data.update({'audit_'+key: np.asarray([r[key] for r in records]) for key in records[0]})
             data.update(metadata_json=np.asarray(json.dumps(metadata)),

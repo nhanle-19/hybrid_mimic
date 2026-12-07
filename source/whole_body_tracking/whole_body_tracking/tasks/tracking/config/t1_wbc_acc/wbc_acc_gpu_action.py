@@ -263,6 +263,7 @@ class WBCACCGPUAction(WBCACCAction):
                 foot_rotation_w=torch.stack([state['frames'][f]['rotation'] for f in FEET], 1),
                 reference_foot_rotation_w=torch.stack([ref['frames'][f]['rotation'] for f in FEET], 1))
             for key in ('contact_weights', 'contact_authority', 'wrench_limits', 'posture_gains',
+                        'desired_rate', 'rate',
                         'solver_converged', 'solver_optimality_residual', 'solver_complementarity'):
                 if key in result:
                     self.last_prediction[key] = result[key]

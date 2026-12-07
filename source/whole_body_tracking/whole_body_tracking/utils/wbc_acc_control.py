@@ -45,14 +45,26 @@ def build_reference_tasks(state, reference, action, gains=None):
     contact_weights(action, gains)  # Validate the two-output interface.
     nv = state['M'].shape[0]
     value = lambda name, default: getattr(gains, name, default)
-    rate = np.r_[state['mass']*value('com_position_gain', 40)*(reference['com']-state['com'])
-                  +value('linear_momentum_gain', 10)*(reference['momentum'][:3]-state['momentum'][:3]),
+    linear_rate = value('linear_momentum_gain', 10)*(reference['momentum'][:3]-state['momentum'][:3])
+    if value('com_position_gain', 40):
+        linear_rate = linear_rate+state['mass']*value('com_position_gain', 40)*(reference['com']-state['com'])
+    rate = np.r_[linear_rate,
                   value('angular_momentum_gain', 15)*(reference['momentum'][3:]-state['momentum'][3:])]
+    if value('relative_com_position_gain', 0.):
+        selected = int(reference['com_anchor_index']) if 'com_anchor_index' in reference else int(np.argmin([
+            np.sum(reference['frames'][foot]['velocity'][:3]**2) for foot in FEET]))
+        foot = FEET[selected]
+        relative_error = ((reference['com']-reference['frames'][foot]['position'])
+                          -(state['com']-state['frames'][foot]['position']))
+        rate[:3] += state['mass']*value('relative_com_position_gain', 0.)*relative_error
+    if 'momentum_rate' in reference:
+        rate = rate+reference['momentum_rate']
     posture_target = value('posture_position_gain', 40)*(reference['q'][7:]-state['q'][7:])+value('posture_velocity_gain', 8)*(reference['v'][6:]-state['v'][6:])
     tasks = [MotionTask(np.eye(nv)[6:], posture_target, value('posture_weight', .1), 'posture')]
-    pelvis, target = state['frames']['Trunk'], reference['frames']['Trunk']
-    angular = value('pelvis_position_gain', 60)*pin.log3(target['rotation']@pelvis['rotation'].T)+value('pelvis_velocity_gain', 12)*(target['velocity'][3:]-pelvis['velocity'][3:])
-    tasks.append(MotionTask(pelvis['J'][3:], angular-pelvis['bias'][3:], value('pelvis_weight', 5), 'pelvis_orientation'))
+    if value('pelvis_weight', 5):
+        pelvis, target = state['frames']['Trunk'], reference['frames']['Trunk']
+        angular = value('pelvis_position_gain', 60)*pin.log3(target['rotation']@pelvis['rotation'].T)+value('pelvis_velocity_gain', 12)*(target['velocity'][3:]-pelvis['velocity'][3:])
+        tasks.append(MotionTask(pelvis['J'][3:], angular-pelvis['bias'][3:], value('pelvis_weight', 5), 'pelvis_orientation'))
     return rate, tasks
 
 
