@@ -49,8 +49,9 @@ class WBCForceRewardsCfg:
     foot_cap_consistency = RewardTermCfg(func=FootCapConsistencyPenalty, weight=-.02,
         params={'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
                 'lift_clearance': .005})
-    # Balance/tracking supervise stance; no additional penalty for exact zero.
-    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=0.,
+    # Restore support supervision: a fully grounded reference corner at zero
+    # costs 10% of frame progress. Full reference swing has no false-zero cost.
+    false_zero = RewardTermCfg(func=FalseZeroPenalty, weight=-.1,
                               params={'clearance_start': .001, 'clearance_full': .005})
     # Track ground-relative XY velocity only where the reference requests contact.
     grounded_corner_velocity = RewardTermCfg(func=GroundedCornerVelocityPenalty, weight=-.08,
@@ -59,13 +60,15 @@ class WBCForceRewardsCfg:
     # this costs at most 0.5% of each surviving frame's completion credit.
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=-.02)
     # Huber position costs retain sensitivity beyond the 5 cm transition.
-    # A 5 cm error at every corner of one foot costs 15% of frame progress
+    # A 5 cm error at every corner of one foot costs 10% of frame progress
     # when the other foot is on target. COM and velocity weights stay separate.
-    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.6,
+    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.4,
                                       params={'error_scale': .05})
+    # Increase COM position weight moderately to strengthen balance;
+    # keep the global weight and both velocity contributions unchanged.
     com_tracking = RewardTermCfg(func=COMTrackingPenalty, weight=-.25,
         params={'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
-                'position_weight': .33})
+                'position_weight': .5})
 
 
 def configure_wbc_force(cfg):

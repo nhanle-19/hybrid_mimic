@@ -28,6 +28,19 @@ selections; adaptive sampling still chooses start phases within each clip.
 
 ## HDM05 rerun: improve every selected motion
 
+The reviewed **v3 training selection** is in
+`hdm05_feet_only_v3/train/`: **80 recordings, 176,350 frames, 3,527 seconds**
+at 50 Hz. These are unchanged copies of v2 recordings whose final-500 mean
+full-clip success reached at least 20% in the December 2, 2026 HDM05 run.
+The other 38 training recordings are listed in
+`hdm05_feet_only_v3/training_list_v3_excluded.txt`; they remain available in v2.
+`hdm05_feet_only_v3/eval/` retains all **50 original held-out recordings**.
+The root `selection.json` records the criterion, scores and provenance;
+each split has a manifest with verified motion hashes. This is a training
+performance selection, not a new retargeting pass or a certification of
+tracking quality or feasibility. To train this version, pass
+`--motion_dir retargeted_motion/hdm05_feet_only_v3/train` explicitly.
+
 Run from the repository root in the CPU GMR environment:
 
 ```bash

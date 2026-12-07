@@ -567,12 +567,12 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert not hasattr(config, 'joint_tracking') and not hasattr(rewards, 'JointTrackingPenalty')
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
-    assert config.sole_point_tracking.weight == -.6
+    assert config.sole_point_tracking.weight == -.4
     assert config.sole_point_tracking.params == {'error_scale': .05}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
         'error_scale': .05, 'velocity_error_scale': .2, 'angular_velocity_error_scale': .5,
-        'position_weight': .33}
+        'position_weight': .5}
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
@@ -588,7 +588,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.foot_cap_consistency.params == {
         'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
         'lift_clearance': .005}
-    assert config.false_zero.weight == 0.
+    assert config.false_zero.weight == -.1
     assert config.failure_termination.func is rewards.FailureTerminationPenalty
     assert config.failure_termination.weight == -5.
     assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')

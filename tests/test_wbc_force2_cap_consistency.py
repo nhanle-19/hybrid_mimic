@@ -121,7 +121,7 @@ def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
     heights[:, foot] = actual_lift
     set_actual_clearance(env, rewards, heights)
     total = torch.zeros(env.num_envs, dtype=torch.float64)
-    for name in ('swing_force', 'foot_cap_consistency', 'action_change'):
+    for name in ('swing_force', 'foot_cap_consistency', 'action_change', 'false_zero'):
         cfg = getattr(reward_config, name)
         term = cfg.func(cfg, env)
         if name == 'action_change':
@@ -143,7 +143,7 @@ def test_first_zero_improves_reward_with_other_caps_high_and_previous_action_fix
     boundary = torch.logit(torch.tensor(.1, dtype=dtype))
     env.action_manager.action[:, 0] = boundary+torch.tensor([1e-4, -1e-4], dtype=dtype)
     total = torch.zeros(2, dtype=dtype)
-    for name in ('swing_force', 'foot_cap_consistency', 'action_change'):
+    for name in ('swing_force', 'foot_cap_consistency', 'action_change', 'false_zero'):
         cfg = getattr(reward_config, name)
         term = cfg.func(cfg, env)
         if name == 'action_change':

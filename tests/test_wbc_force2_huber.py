@@ -8,8 +8,8 @@ from test_wbc_force2_rewards import make_env, rewards, force_rewards, reward_con
 
 
 @pytest.mark.parametrize('name,expected', [
-    ('sole_point_tracking', [-.9, -2.1]),
-    ('com_tracking', [-.04125, -.09625]),
+    ('sole_point_tracking', [-.6, -1.4]),
+    ('com_tracking', [-.0625, -7/48]),
 ])
 def test_default_training_position_cost_keeps_distinguishing_large_errors(rewards, reward_config, name, expected):
     env = make_env(steps=(0, 0))
@@ -51,15 +51,16 @@ def test_huber_rewards_follow_actual_position_errors_and_report_no_saturation(re
     assert logs[f'WBCForce/Tracking/{prefix}_beyond_exponential_range_percent'] == 20.
 
 
-def test_adjusted_com_position_weight_preserves_velocity_cost(rewards):
+@pytest.mark.parametrize('position_weight', [.33, .5])
+def test_adjusted_com_position_weight_preserves_velocity_cost(rewards, position_weight):
     env = make_env(steps=(0,))
-    cfg = huber_cfg(position_weight=.33)
+    cfg = huber_cfg(position_weight=position_weight)
     cfg.weight = -.25
     term = rewards.COMTrackingPenalty(cfg, env)
     data = term.command.robot.data
     data.body_com_pos_w[..., 0] += .1
     position_only = term(env)/term.scale
-    torch.testing.assert_close(position_only, torch.tensor([.33*1.5/3], dtype=torch.float64))
+    torch.testing.assert_close(position_only, torch.tensor([position_weight*1.5/3], dtype=torch.float64))
     data.body_com_lin_vel_w[..., 0] += .2
     with_velocity = term(env)/term.scale
     expected_velocity = -torch.expm1(torch.tensor(-1., dtype=torch.float64))/3

@@ -596,8 +596,9 @@ The critic receives the same reference momentum block along with its
 privileged inputs and all ten previous actions. FORCE reward terms are shared
 across clips: completion, failure termination, action change, foot-cap consistency, grounded-corner
 tangential velocity, gain deviation, sole-point position, and COM tracking.
-The swing-cap and false-zero terms remain configurable but both have **weight
-0** for the current ablation. There is no force-gap, requested-force or
+The swing-cap and measured swing-force terms have weights **-0.1** and **-0.5**;
+reference-contact false-zero protection is restored at **-0.1**.
+There is no force-gap, requested-force or
 excess-capacity penalty.
 
 `failure_termination` has weight **-5** and charges **5 points once per failed
@@ -608,7 +609,7 @@ so normal clip completion and pure timeouts incur no cost. A failure on the
 final reference frame still incurs the penalty. The term cancels the reward
 manager's timestep multiplier; unlike the running costs, it is not divided by
 clip length. It logs `WBCForce/Reward/failure_termination_points_per_step`.
-The remaining reward weights are unchanged. New launches load these defaults;
+New launches load these defaults;
 editing them does not alter an already running process.
 
 FORCE reference contact heights subtract each NPZ's `constant_floor_lift_m`
@@ -630,7 +631,12 @@ full_swing_i = (reference_corner_clearance_i >= 0.005 m)
 ```
 
 The swing-cap formula sums over eight corners; reference-contact `false_zero`
-remains disabled with weight **0**. At full reference swing, each positive cap
+has weight **-0.1**. Each exact-zero cap on a fully reference-grounded corner
+costs 10% of frame progress, so zeroing all four grounded support corners costs
+40%. The cost fades over the 1–5 mm reference clearance transition and is zero
+at full reference swing. It penalizes exact zero only; a small positive cap can
+still provide insufficient support, so balance and tracking remain necessary.
+At full reference swing, each positive cap
 costs **7.5% times its magnitude plus 2.5% of frame progress**. Reaching exact
 zero removes that corner's entire cost. Thus four tiny positive swing caps
 still cost about 10% of progress, while four zero caps cost nothing. Four caps
@@ -738,9 +744,9 @@ geometry and the previous action fixed. The capacity-cost slope is
 sum to `0.02 * 1.5 + 0.15 * 2/8 = 0.0675`. Reaching exact zero additionally
 saves 2.5% of frame progress. This property does not assert monotonic total
 return: changing actions can change balance, physical forces and later tracking.
-The 1–5 mm transition has weaker unloading pressure. Measured-force (-0.5),
-sole tracking (-0.6), COM (-0.25), and controller PD settings retain their
-existing values. Use the same training command without old reward overrides;
+The 1–5 mm transition has weaker unloading pressure. Current weights are
+measured force -0.5, sole tracking -0.4, and COM -0.25; controller PD settings
+retain their existing values. Use the same training command without old reward overrides;
 a new process loads these defaults.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
@@ -769,29 +775,35 @@ H(r) = 0.5*r^2 if r <= 1, otherwise r - 0.5
 L_sole = mean_i(H(||p_i - p_ref_i|| / 0.05))
 ```
 
-Its weight is **-0.60**, increased from -0.12. Each corner has a 5 cm transition;
+Its weight is **-0.40**, softened from -0.60. Each corner has a 5 cm transition;
 larger errors retain a linear cost. A 5 cm error at all four corners of one foot,
-with the other foot correct, costs 15% of frame progress credit. Logged position
+with the other foot correct, costs 10% of frame progress credit. At 20 cm, that
+one-foot error costs 70%, reduced from 105% at weight -0.60. Logged position
 RMS and summed squared errors keep their existing meaning.
 
 The COM cost tracks world-space position, linear velocity and equivalent locked
-angular velocity. Position uses Huber with relative weight **0.33**; linear
+angular velocity. Position uses Huber with relative weight **0.5**; linear
 and angular velocity retain their exponential costs:
 
 ```text
 r_p = ||com - com_ref|| / 0.05
 E_v = ||velocity - velocity_ref||^2 / 0.2^2
 E_omega = ||angular_velocity - angular_velocity_ref||^2 / 0.5^2
-L_COM = (0.33*H(r_p) + (1 - exp(-E_v)) + (1 - exp(-E_omega))) / 3
+L_COM = (0.5*H(r_p) + (1 - exp(-E_v)) + (1 - exp(-E_omega))) / 3
 ```
 
 Its global weight remains **-0.25**, preserving the velocity contributions. The
 `Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
 the three unweighted component costs separately.
 
-The earlier -0.12 sole and current COM weights were calibrated against five
-saved rollouts. The stronger -0.60 sole weight is a new training experiment;
-that earlier calibration does not establish its learned behavior.
+The support/balance adjustment restores false-zero protection and raises the
+COM position multiplier from 0.33 to 0.5. With velocity errors zero, 5 cm and
+10 cm COM position errors now cost 2.08% and 6.25% of frame progress, respectively,
+up from 1.375% and 4.125%. Sole tracking is softened from -0.60 to -0.40;
+other reward weights retain their existing values.
+The earlier -0.12 sole and 0.33 COM position settings were calibrated against
+five saved rollouts. That calibration does not establish learned behavior for
+the current -0.40 sole weight or the support/balance adjustment.
 Both position terms are Huber-only: there is no exponential implementation,
 fallback, or loss-mode selector. Normal single- and multi-GPU FORCE launchers
 use Huber without an extra flag or special script. Remove obsolete
