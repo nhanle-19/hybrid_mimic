@@ -13,7 +13,7 @@ class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
     pelvis_weight: float = 5.
     posture_position_gain: float = 225.
     posture_velocity_gain: float = 30.
-    learned_posture_gains: bool = True
+    learned_posture_gains: bool = False
     posture_gain_relative_range: float = .5
     contact_force_max: tuple = (600., 600.)
     # Two-foot policy: each of eight corner caps can reach one robot body weight.

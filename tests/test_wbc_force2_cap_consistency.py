@@ -96,7 +96,7 @@ def test_consistency_has_no_activation_jump_at_first_decoded_zero(rewards, rewar
 @pytest.mark.parametrize('action_dim', [8, 10])
 @pytest.mark.parametrize('foot', [0, 1])
 @pytest.mark.parametrize('actual_lift', [0., .02])
-def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
+def test_explicit_swing_cap_penalty_makes_lowering_any_cap_improve_combined_reward(
         rewards, reward_config, action_dim, foot, actual_lift):
     # Sweep every corner with differing neighbors and previous caps, including
     # cases where consistency and action smoothing both oppose lowering it.
@@ -123,6 +123,8 @@ def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
     total = torch.zeros(env.num_envs, dtype=torch.float64)
     for name in ('swing_force', 'foot_cap_consistency', 'action_change', 'false_zero'):
         cfg = getattr(reward_config, name)
+        if name == 'swing_force':
+            cfg = NS(func=cfg.func, params=cfg.params, weight=-.5)
         term = cfg.func(cfg, env)
         if name == 'action_change':
             term.previous.copy_(previous.flatten(0, 1))
@@ -136,7 +138,7 @@ def test_full_swing_lowering_any_cap_improves_combined_cap_reward(
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
 @pytest.mark.parametrize('action_dim', [8, 10])
-def test_first_zero_improves_reward_with_other_caps_high_and_previous_action_fixed(
+def test_explicit_swing_cap_penalty_rewards_first_zero_with_other_caps_high(
         rewards, reward_config, dtype, action_dim):
     env = swing_env([[.02]*4+[0.]*4]*2, [[1.]*8]*2, action_dim)
     env.action_manager.action = env.action_manager.action.to(dtype)
@@ -145,6 +147,8 @@ def test_first_zero_improves_reward_with_other_caps_high_and_previous_action_fix
     total = torch.zeros(2, dtype=dtype)
     for name in ('swing_force', 'foot_cap_consistency', 'action_change', 'false_zero'):
         cfg = getattr(reward_config, name)
+        if name == 'swing_force':
+            cfg = NS(func=cfg.func, params=cfg.params, weight=-.5)
         term = cfg.func(cfg, env)
         if name == 'action_change':
             term.previous.fill_(1.)

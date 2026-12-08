@@ -567,7 +567,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert not hasattr(config, 'joint_tracking') and not hasattr(rewards, 'JointTrackingPenalty')
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
-    assert config.sole_point_tracking.weight == -.4
+    assert config.sole_point_tracking.weight == -.25
     assert config.sole_point_tracking.params == {'error_scale': .05}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
@@ -576,27 +576,31 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
-    assert config.swing_force.weight == -.5
+    assert config.swing_force.weight == -.25
     assert config.swing_contact_force.func is rewards.SwingContactForcePenalty
     assert config.swing_contact_force.weight == -.5
     assert config.swing_contact_force.params == {'swing_clearance': .005}
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
-    assert config.action_change.weight == -.15
+    assert config.action_change.weight == -.1
     assert config.foot_cap_consistency.func is rewards.FootCapConsistencyPenalty
     assert config.foot_cap_consistency.weight == -.02
     assert config.foot_cap_consistency.params == {
         'tilt_height_scale': .02, 'clearance_start': .001, 'clearance_full': .005,
         'lift_clearance': .005}
     assert config.false_zero.weight == -.1
+    assert config.support_deficit.func is rewards.SupportDeficitPenalty
+    assert config.support_deficit.weight == -.4
+    assert config.support_deficit.params == {'contact_clearance': .001}
     assert config.failure_termination.func is rewards.FailureTerminationPenalty
     assert config.failure_termination.weight == -5.
     assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')
     assert not hasattr(config, 'force_excess')
-    assert config.grounded_corner_velocity.func is rewards.GroundedCornerVelocityPenalty
-    assert config.grounded_corner_velocity.weight == -.08
-    assert config.grounded_corner_velocity.params == {
-        'velocity_error_scale': .2, 'clearance_start': .001, 'clearance_full': .005}
+    assert not hasattr(config, 'grounded_corner_velocity')
+    assert config.sole_point_velocity.func is rewards.SolePointVelocityPenalty
+    assert config.sole_point_velocity.weight == -.25
+    assert config.sole_point_velocity.params == {'velocity_error_scale': .2}
+    assert config.tracking_gain_deviation.weight == 0.
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])

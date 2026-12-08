@@ -600,7 +600,7 @@ angular velocity: 59 values per frame. This replaces the future COM-relative
 sole-corner inputs with the earlier generalized reference. Both actor and
 critic switch together. The separate momentum block and five measured-state
 frames remain, giving the actor **620 inputs**. Lookahead still clamps at each
-motion clip's endpoint. Rewards, including the `-0.5` swing-cap weight, keep
+motion clip's endpoint. Rewards, including the `-0.25` swing-cap weight, keep
 their configured values.
 
 Start a fresh run when switching modes: the 576- and 620-input checkpoints
@@ -628,13 +628,14 @@ Omitting the flag keeps the default points layout; `--reference_mode points`
 selects it explicitly.
 
 The critic receives the same reference momentum block along with its
-privileged inputs and all ten previous actions. FORCE reward terms are shared
-across clips: completion, failure termination, action change, foot-cap consistency, grounded-corner
-tangential velocity, gain deviation, sole-point position, and COM tracking.
-The swing-cap and measured swing-force terms both have weight **-0.5**,
-making swing-cap unloading a main reward priority;
+privileged inputs and all eight previous actions (ten if learned PD is enabled).
+FORCE reward terms are shared across clips: completion, failure termination,
+action change, foot-cap consistency, sole-point XYZ velocity and position,
+COM tracking, and contact costs. Gain deviation is disabled with fixed PD.
+The swing-cap term has weight **-0.25** and measured swing force **-0.5**;
 reference-contact false-zero protection is restored at **-0.1**.
-There is no force-gap, requested-force or
+The reference-support capacity deficit has weight **-0.4** and uses the
+controller's requested vertical force. There is no force-gap or
 excess-capacity penalty.
 
 `failure_termination` has weight **-5** and charges **5 points once per failed
@@ -650,14 +651,14 @@ editing them does not alter an already running process.
 
 FORCE reference contact heights subtract each NPZ's `constant_floor_lift_m`
 before applying the 1–5 mm swing ramp. The same corrected heights drive the
-extra nonzero-cap cost, false-zero penalty, grounded-corner velocity weights,
+extra nonzero-cap cost, false-zero penalty, support-deficit mask,
 contact diagnostics, and requested-swing denominators for success. Missing
 metadata defaults to zero. This correction changes contact labels only;
 reference poses, tracking targets, and actual lift clearance above the physical
 floor retain their existing meaning. Restart training to load the correction;
 already-running processes and saved log values do not change.
 
-The swing-cap cost, enabled with weight **-0.50**, encourages the policy
+The swing-cap cost, enabled with weight **-0.25**, encourages the policy
 to remove unavailable support from the QP. With decoded corner cap `c_i` in
 `[0, 1]` and the smooth reference swing weight `s_i` (1–5 mm), its cost is:
 
@@ -670,13 +671,13 @@ The swing-cap formula sums over eight corners; reference-contact `false_zero`
 has weight **-0.1**. Each exact-zero cap on a fully reference-grounded corner
 costs 10% of frame progress, so zeroing all four grounded support corners costs
 40%. The cost fades over the 1–5 mm reference clearance transition and is zero
-at full reference swing. It penalizes exact zero only; a small positive cap can
-still provide insufficient support, so balance and tracking remain necessary.
+at full reference swing. It penalizes exact zero only; the separate
+`support_deficit` term below also penalizes insufficient positive capacity.
 At full reference swing, each positive cap
-costs **37.5% times its magnitude plus 12.5% of frame progress**. Reaching exact
+costs **18.75% times its magnitude plus 6.25% of frame progress**. Reaching exact
 zero removes that corner's entire cost. Thus four tiny positive swing caps
-still cost about 50% of progress, while four zero caps cost nothing. Four caps
-at one cost 200%. Matching reward weights does not imply equal contributions:
+still cost about 25% of progress, while four zero caps cost nothing. Four caps
+at one cost 100%. Reward weights alone do not imply equal contributions:
 the swing-cap cost sums over corners. The fixed part makes exact zero matter even near the boundary.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
@@ -724,7 +725,46 @@ Tune `env.rewards.swing_contact_force.weight` and
 `Contact/{left,right}_swing_interval_normal_force_N`; the terminal also prints
 these swing-conditioned interval loads. Training is needed to assess learning.
 
-The cap-change penalty weight is **-0.15**, reduced from -0.3 to allow faster
+The **`support_deficit`** term, with weight **-0.4**, compares the QP's
+requested vertical support with capacity on strictly reference-contact corners:
+
+```text
+contact_i = (reference_corner_clearance_i <= 0.001 m)
+F_required = max(nominal_mg + desired_momentum_rate_z - known_external_Fz, 0)
+F_capacity = sum_i(contact_i * decoded_cap_i * corner_force_max_i)
+L_support = max(F_required - F_capacity, 0) / nominal_mg
+r_support_per_step = -0.4 * (100 / clip_frame_count) * L_support
+```
+
+Apply this only when at least one reference corner meets the contact threshold;
+reference flight is exempt. Heights subtract export floor padding, and the
+threshold is a hard 1 mm cutoff, without a transition ramp. Raised toe corners
+and swing feet contribute no capacity. Double support uses the combined
+capacity, without prescribing an equal split between feet. Extra capacity
+earns no bonus, and the linear deficit has no upper saturation.
+
+The force request comes from the same pre-physics state and reference as the
+executed QP, including momentum/COM feedback and enabled feedforward. It is
+held through that policy interval, available with diagnostics off, and cleared
+on reset. It uses the requested rate, not the smaller rate a constrained QP
+achieves. Only external forces known to the controller are subtracted;
+unobserved randomized disturbances remain handled by feedback.
+
+For example, requesting 460 N with only 90 N of reference-contact capacity
+incurs a 370 N deficit; increasing capacity to 460 N removes this cost. This
+checks vertical capacity only: friction, torque limits, support placement, and
+actual physical contact can still prevent tracking. Reference geometry remains
+reward supervision and does not gate the QP or modify policy outputs.
+
+Tune `env.rewards.support_deficit.weight` and
+`env.rewards.support_deficit.params.contact_clearance` (metres). W&B logs
+`Support/{reference_contact_percent,requested_force_N,reference_capacity_N,deficit_N,insufficient_percent}`
+and `Reward/support_deficit_points_per_step`. Force and insufficiency statistics
+are conditioned on reference contact; the terminal prints their rollout means.
+This starting weight has not been validated by training and applies on the
+next training launch; existing running processes do not acquire it.
+
+The cap-change penalty weight is **-0.10**, reduced from -0.15 to allow faster
 adjustments. It still uses the mean squared change in decoded corner caps:
 a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
 The first action after reset is exempt. This discourages abrupt cap changes
@@ -777,13 +817,13 @@ New training is needed to assess its effect on learned motion.
 These three weights are balanced so lowering any one cap during **full
 whole-foot reference swing** improves their combined immediate reward, holding
 geometry and the previous action fixed. The capacity-cost slope is
-`0.50 * 0.75 = 0.375`; the largest opposing consistency and cap-change slopes
-sum to `0.02 * 1.5 + 0.15 * 2/8 = 0.0675`. Reaching exact zero additionally
-saves 12.5% of frame progress. This property does not assert monotonic total
+`0.25 * 0.75 = 0.1875`; the largest opposing consistency and cap-change slopes
+sum to `0.02 * 1.5 + 0.10 * 2/8 = 0.055`. Reaching exact zero additionally
+saves 6.25% of frame progress. This property does not assert monotonic total
 return: changing actions can change balance, physical forces and later tracking.
 The 1–5 mm transition has weaker unloading pressure. Current weights are
-measured force -0.5, sole tracking -0.4, and COM -0.25; controller PD settings
-retain their existing values. Use the same training command without old reward overrides;
+measured force -0.5, sole position and velocity -0.25 each, and COM -0.25;
+controller PD defaults to fixed Kp 225 and Kd 30. Use the same training command without old reward overrides;
 a new process loads these defaults.
 
 During full reference swing the cost has slope 0.75 for positive caps and an
@@ -812,10 +852,10 @@ H(r) = 0.5*r^2 if r <= 1, otherwise r - 0.5
 L_sole = mean_i(H(||p_i - p_ref_i|| / 0.05))
 ```
 
-Its weight is **-0.40**, softened from -0.60. Each corner has a 5 cm transition;
+Its weight is **-0.25**. Each corner has a 5 cm transition;
 larger errors retain a linear cost. A 5 cm error at all four corners of one foot,
-with the other foot correct, costs 10% of frame progress credit. At 20 cm, that
-one-foot error costs 70%, reduced from 105% at weight -0.60. Logged position
+with the other foot correct, costs 6.25% of frame progress credit. At 20 cm, that
+one-foot error costs 43.75%. Logged position
 RMS and summed squared errors keep their existing meaning.
 
 The COM cost tracks world-space position, linear velocity and equivalent locked
@@ -833,14 +873,9 @@ Its global weight remains **-0.25**, preserving the velocity contributions. The
 `Tracking/com_{position,linear_velocity,angular_velocity}_penalty` metrics log
 the three unweighted component costs separately.
 
-The support/balance adjustment restores false-zero protection and raises the
-COM position multiplier from 0.33 to 0.5. With velocity errors zero, 5 cm and
-10 cm COM position errors now cost 2.08% and 6.25% of frame progress, respectively,
-up from 1.375% and 4.125%. Sole tracking is softened from -0.60 to -0.40;
-other reward weights retain their existing values.
-The earlier -0.12 sole and 0.33 COM position settings were calibrated against
-five saved rollouts. That calibration does not establish learned behavior for
-the current -0.40 sole weight or the support/balance adjustment.
+With velocity errors zero, 5 cm and 10 cm COM position errors cost 2.08% and
+6.25% of frame progress, respectively. The current reward weights have not
+been validated by training.
 Both position terms are Huber-only: there is no exponential implementation,
 fallback, or loss-mode selector. Normal single- and multi-GPU FORCE launchers
 use Huber without an extra flag or special script. Remove obsolete
@@ -858,24 +893,27 @@ do not select a different loss. CPU tests cover both reward terms, configured
 weights, and the unbounded cost beyond the transition; improved trained
 behavior still requires a new training run.
 
-`grounded_corner_velocity` tracks each reference-grounded corner's world XY
-velocity relative to the stationary ground, with weight **-0.08** and default
-**v0 = 0.2 m/s**:
+`sole_point_velocity` tracks all eight corners' world XYZ velocities, with
+weight **-0.25** and Huber transition **v0 = 0.2 m/s**:
 
 ```text
 corner_velocity = foot_link_linear_velocity + cross(foot_angular_velocity, rotated_corner_offset)
-w_i = 1 - s_i
-L_velocity = sum_i(w_i * min(||v_i_xy - v_ref_i_xy||^2 / v0^2, 1)) / max(1, sum_i(w_i))
+L_velocity = mean_i(H(||v_i_xyz - v_ref_i_xyz|| / v0))
 ```
 
-The reference supplies both the velocity target and the existing clearance
-weight: full contact weight at or below 1 mm, smoothly decreasing to zero at
-5 mm. The term retains intentional reference sliding, includes foot rotation,
-and contributes zero when all reference corners are airborne. Policy caps and
-measured contacts do not gate it. Adjust the scale with
-`env.rewards.grounded_corner_velocity.params.velocity_error_scale` and its
-weight with `env.rewards.grounded_corner_velocity.weight`. Logs include the
-weighted velocity error, fraction at the clipping threshold and reward points.
+The reference supplies the velocity target directly. Every corner contributes
+equally during stance and swing, including vertical motion and foot rotation.
+Intentional reference sliding remains valid. There is no contact, clearance,
+or cap gate, and large errors retain a linear cost rather than saturating.
+Unlike COM-relative point positions, velocities use world axes and world
+linear velocities, matching the reference velocity observations. Adjust
+`env.rewards.sole_point_velocity.params.velocity_error_scale` and
+`env.rewards.sole_point_velocity.weight`. W&B logs
+`Tracking/sole_point_velocity_rmse_m_s`,
+`Tracking/sole_point_velocity_huber_linear_percent`, and
+`Reward/sole_point_velocity_points_per_step`.
+The former grounded XY velocity class remains available for archived
+configurations but is absent from the current reward configuration.
 
 All costs retain the shared `100 / clip_frame_count` per-step normalization.
 These changes apply to future training; existing checkpoints retain their
@@ -930,9 +968,14 @@ independent of position estimates.
 
 #### FORCE policy tracking gains
 
-FORCE, FORCE2 and FORCE2-DR use **10 policy outputs**: the existing eight sole-corner
-force caps, followed by two independent posture-tracking actions, `u_kp, u_kd`.
-Each gain is shared across all joints and updates at the policy/QP frequency:
+FORCE, FORCE2 and FORCE2-DR default to **8 policy outputs**, one per sole corner,
+with **fixed posture Kp 225 and Kd 30**. The gain-deviation reward weight is **0**.
+These are WBC posture acceleration-target gains; actuator stiffness and damping
+remain zero.
+
+Setting `env.actions.wbc_force.controller.learned_posture_gains=true` explicitly
+adds two posture-tracking actions, `u_kp, u_kd`, for **10 outputs**. Each gain is
+shared across all joints and updates at the policy/QP frequency:
 
 ```text
 Kp = 225 * (1 + 0.5 * tanh(u_kp))   # range 112.5–337.5
@@ -946,24 +989,19 @@ The defaults come from `posture_position_gain` and `posture_velocity_gain`, and
 `env.actions.wbc_force.controller.posture_gain_relative_range` sets the fractional
 range (default `0.5`, strictly between zero and one).
 
-`tracking_gain_deviation` penalizes
-`mean(((Kp/Kp_default)-1)^2, ((Kd/Kd_default)-1)^2)` with weight **-0.02** and the
-same `100 / clip_frame_count` per-step scaling as the other FORCE2 rewards.
-This is a small preference for nominal PD that grows quadratically with relative
-deviation. Holding both gains at a 50% deviation for a full clip costs **0.5**
-points; 25% costs **0.125** points; staying at the defaults costs zero. At the
-default +/-50% gain bounds, this penalty consumes at most **0.5%** of the positive
-completion credit on each newly executed, non-failing frame (100 points across
-a full clip). Other reward penalties are accounted for separately. Override
-`env.rewards.tracking_gain_deviation.weight` to adjust this preference.
-Logs report Kp, Kd, relative deviations and penalty points;
-diagnostics and ONNX metadata include the decoded gains or their mapping.
+The optional `tracking_gain_deviation` term penalizes
+`mean(((Kp/Kp_default)-1)^2, ((Kd/Kd_default)-1)^2)`, with the shared clip scaling.
+Its default weight stays zero even when learned gains are explicitly enabled;
+set `env.rewards.tracking_gain_deviation.weight` separately to regularize them.
+For example, weight -0.02 charges 0.5 points for a full clip at 50% deviation.
+Diagnostics and ONNX metadata include the decoded gains or their mapping.
 
-Train a **fresh policy**: the actor output and critic previous-action input have
-grown by two. Both nominal and DR tasks enable this by default. Legacy FORCE, ACC,
-AUTHORITY and the manual crawl controller keep their existing interfaces.
-To replay an archived eight-output FORCE2 checkpoint with `eval_wbc.py` or
-`play.py`, append `env.actions.wbc_force.controller.learned_posture_gains=false`.
+Switching between fixed and learned gains changes the actor output and critic
+previous-action dimensions by two; use a fresh policy when changing this
+interface. Existing eight-output fixed-PD checkpoints retain their dimensions.
+Legacy FORCE, ACC, AUTHORITY and the manual crawl controller keep their
+existing interfaces. To replay a ten-output checkpoint with `eval_wbc.py` or
+`play.py`, append `env.actions.wbc_force.controller.learned_posture_gains=true`.
 `eval_force_contacts.py` restores this setting from the saved run automatically,
 including the fixed-gain setting for runs created before this option existed.
 Manual corner caps use zero gain actions and therefore the default PD gains.

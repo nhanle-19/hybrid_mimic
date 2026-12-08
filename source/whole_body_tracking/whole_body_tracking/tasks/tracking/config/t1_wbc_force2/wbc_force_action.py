@@ -1,4 +1,4 @@
-"""Eight sole-corner caps plus two shared posture tracking gain outputs."""
+"""Eight sole-corner caps with optional shared posture tracking gain outputs."""
 import torch
 
 from isaaclab.utils import configclass

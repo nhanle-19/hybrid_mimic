@@ -134,6 +134,52 @@ def test_disabling_noise_restores_exact_state_and_zero_noise_is_identity(noisy_a
     assert term._controller_state() is clean
 
 
+def test_support_request_uses_executed_qp_target_and_survives_without_diagnostics(noisy_action):
+    term, _ = noisy_action
+    term.cfg.record_diagnostics = False
+    # A known upward external force reduces required ground support.
+    term.has_external = True
+    term.external[0, 0, 2] = 20.
+    term.external[1, 0, 2] = -10.
+    term.references['momentum'][:, 2] += torch.tensor([1., 0., -1.])
+    recorded = []
+    original = term.solver.solve
+    def solve(state, *args, **kwargs):
+        result = original(state, *args, **kwargs)
+        recorded.append((state, result))
+        return result
+    term.solver.solve = solve
+    term.process_actions(torch.zeros(3, 8))
+    term.apply_actions()
+    state, result = recorded[0]
+    expected = (state['mass']*9.81+result['desired_rate'][:, 2]
+                -torch.tensor([20., -10., 0.])).clamp_min(0.)
+    torch.testing.assert_close(term.requested_support_force, expected)
+    assert term.last_prediction is None
+    # The request belongs to the executed interval, not a fresh post-step
+    # estimate or the smaller achieved momentum rate.
+    term._asset.data.joint_pos += .2
+    for _ in range(9):
+        term.apply_actions()
+    assert len(recorded) == 1
+    torch.testing.assert_close(term.requested_support_force, expected)
+    term.reset(torch.tensor([1]))
+    expected[1] = 0.
+    torch.testing.assert_close(term.requested_support_force, expected)
+    term.reset()
+    assert not term.requested_support_force.any()
+
+
+def test_downward_qp_request_cannot_demand_negative_ground_support(noisy_action):
+    term, clean = noisy_action
+    term.cfg.state_noise.enabled = False
+    term._states = lambda: clean
+    term.references['momentum'][:, 2] -= 100.
+    term.process_actions(torch.zeros(3, 8))
+    term.apply_actions()
+    assert not term.requested_support_force.any()
+
+
 def test_dr_uses_small_com_and_resets_with_existing_materials_and_pushes():
     path = ROOT/'source/whole_body_tracking/whole_body_tracking/tasks/tracking/config/t1_wbc_force2/domain_randomization.py'
     tree = ast.parse(path.read_text())

@@ -475,6 +475,56 @@ class FalseZeroPenalty(_MotionScaledTerm):
         return value
 
 
+class SupportDeficitPenalty(_MotionScaledTerm):
+    """Charge insufficient cap capacity on strictly reference-contact corners.
+
+    Compare their summed normal-force ceilings with the executed policy step's
+    QP request: max(mg + desired vertical momentum rate - known external Fz, 0).
+    The request is captured before physics, including feedback/feedforward,
+    independently of the force the constrained QP actually manages to supply.
+    Reference export padding is removed before the hard contact threshold.
+
+    A linear deficit in nominal body weights costs zero once capacity suffices.
+    Either foot may carry the request; raised corners cannot cover the deficit.
+    Frames without any reference-contact corner are exempt (reference flight).
+    This is reward supervision only, not a QP mask or a measured-load target.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        threshold = cfg.params.get('contact_clearance', .001)
+        if not math.isfinite(threshold) or threshold < 0:
+            raise ValueError('Support contact_clearance must be finite and nonnegative')
+        clearance = _reference_clearance(env)[0]
+        if clearance.shape[-1] != 8:
+            raise ValueError('Support deficit reward requires four sole corners per foot')
+        self.contact = clearance <= threshold
+        self.action = env.action_manager.get_term('wbc_force')
+        model = self.action.dynamics
+        self.body_weight = model.mass.sum()*(-model.gravity[2])
+        if not bool(torch.isfinite(self.body_weight) & (self.body_weight > 0)):
+            raise ValueError('Support deficit reward requires positive finite nominal body weight')
+
+    def __call__(self, env, command_name='motion', contact_clearance=.001):
+        contact = self.contact[self.command.time_steps]
+        active = contact.any(-1)
+        caps = decode_force_values(env.action_manager.action)
+        capacity = (caps*self.action.normal_force_max*contact).sum(-1)
+        requested = self.action.requested_support_force
+        deficit = torch.where(active, (requested-capacity).clamp_min(0.), 0.)
+        value = deficit/self.body_weight*self.scale
+        # Do not report exact-capacity cases as failures due to decode/sum
+        # roundoff. The loss itself retains every positive deficit.
+        roundoff = 8*torch.finfo(caps.dtype).eps*torch.maximum(requested, self.body_weight)
+        metrics = _metrics(env)
+        metrics.mean('Support/reference_contact_percent', 100.*active)
+        metrics.mean('Support/requested_force_N', requested, active)
+        metrics.mean('Support/reference_capacity_N', capacity, active)
+        metrics.mean('Support/deficit_N', deficit, active)
+        metrics.mean('Support/insufficient_percent', 100.*(deficit > roundoff), active)
+        metrics.mean('Reward/support_deficit_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
 class TrackingGainDeviationPenalty(_MotionScaledTerm):
     """Mean squared relative Kp/Kd deviation, in the clip's 100-point units."""
 
@@ -498,6 +548,12 @@ class TrackingGainDeviationPenalty(_MotionScaledTerm):
         return value
 
 
+def _huber_tracking_penalty(squared_error, error_scale):
+    normalized = squared_error/error_scale**2
+    # Clamp the unused square-root branch to keep its derivative finite at zero.
+    return torch.where(normalized <= 1., .5*normalized, normalized.clamp_min(1.).sqrt()-.5)
+
+
 class _PositionTrackingPenalty(_MotionScaledTerm):
     """Shared normalized Huber position cost, quadratic then unbounded linear."""
     position_loss = 'huber'
@@ -511,9 +567,7 @@ class _PositionTrackingPenalty(_MotionScaledTerm):
             raise ValueError('Position tracking error_scale must be finite and positive (meters)')
 
     def position_penalty(self, squared_error):
-        normalized = squared_error/self.error_scale**2
-        # Clamp the unused square-root branch to keep its derivative finite at zero.
-        return torch.where(normalized <= 1., .5*normalized, normalized.clamp_min(1.).sqrt()-.5)
+        return _huber_tracking_penalty(squared_error, self.error_scale)
 
 
 class SolePointTrackingPenalty(_PositionTrackingPenalty):
@@ -549,8 +603,48 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
         return value
 
 
+class SolePointVelocityPenalty(_MotionScaledTerm):
+    """Track all eight sole corners' world XYZ velocities in every motion phase.
+
+    Include linear velocity and omega cross each rotated corner offset on both
+    robots. Average per-corner Huber errors, with no clearance/contact/cap gate.
+    Reference velocities come directly from the motion; actual velocities are
+    post-physics link readings. Intended sliding and vertical swing both count.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.velocity_error_scale = cfg.params.get('velocity_error_scale', .2)
+        if not math.isfinite(self.velocity_error_scale) or self.velocity_error_scale <= 0:
+            raise ValueError('Sole velocity_error_scale must be finite and positive (m/s)')
+        self.body_ids = [self.command.robot.body_names.index(name) for name in FEET]
+        motion = self.command.motion
+        self.points = sole_vertices(motion._body_pos_w.device, motion._body_pos_w.dtype)
+        rotation = rotation_xyzw(motion._body_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        self.reference_velocity = self._corner_velocity(
+            motion._body_lin_vel_w[:, self.body_ids], motion._body_ang_vel_w[:, self.body_ids], rotation)
+
+    def _corner_velocity(self, linear, angular, rotation):
+        offset = self.points.to(linear)@rotation.transpose(-1, -2)
+        return linear[:, :, None]+torch.cross(angular[:, :, None].expand_as(offset), offset, dim=-1)
+
+    def __call__(self, env, command_name='motion', velocity_error_scale=.2):
+        data = self.command.robot.data
+        rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        actual = self._corner_velocity(data.body_link_lin_vel_w[:, self.body_ids],
+            data.body_link_ang_vel_w[:, self.body_ids], rotation)
+        squared_error = (actual-self.reference_velocity[self.command.time_steps]).square().sum(-1)
+        penalty = _huber_tracking_penalty(squared_error, self.velocity_error_scale).mean((1, 2))
+        value = penalty*self.scale
+        metrics = _metrics(env)
+        metrics.mean('Tracking/sole_point_velocity_rmse_m_s', squared_error.mean((1, 2)).sqrt())
+        metrics.mean('Tracking/sole_point_velocity_huber_linear_percent',
+                     100.*(squared_error > self.velocity_error_scale**2))
+        metrics.mean('Reward/sole_point_velocity_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
 class GroundedCornerVelocityPenalty(_MotionScaledTerm):
-    """Track reference ground-tangential corner velocity, including intended sliding.
+    """Legacy grounded XY velocity term, retained for archived configurations.
 
     The flat ground is stationary, so world XY velocities are ground-relative.
     Reference clearance supplies the same 1-s weight as the false-zero term.

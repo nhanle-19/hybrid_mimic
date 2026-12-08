@@ -259,6 +259,7 @@ def test_gpu_action_reset_and_ground_contacts(action_modules):
     term.estimated_contacts = torch.ones((2, 2), dtype=torch.bool)
     term.qp_failed = torch.ones(2, dtype=torch.bool)
     term.external = torch.ones((2, 24, 6))
+    term.requested_support_force = torch.ones(2, dtype=torch.float64)
     term._raw = torch.ones((2, 14))
     term._torques = torch.ones((2, 23))
     term._qp_update_pending = False
@@ -298,6 +299,7 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg):
     term.validated = True
     term._raw = support_actions()
     term._torques = torch.zeros((1, 23))
+    term.requested_support_force = torch.zeros(1, dtype=torch.float64)
     term._gpu_ground_forces = lambda: torch.zeros((1, 2, 3))
     term._actual_wrenches = lambda: torch.zeros((1, 2, 6))
     term.estimated_contacts = torch.zeros((1, 2), dtype=torch.bool)

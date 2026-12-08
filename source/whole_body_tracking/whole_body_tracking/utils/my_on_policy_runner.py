@@ -177,6 +177,11 @@ class MotionOnPolicyRunner(OnPolicyRunner):
             print('  Swing measured load L/R (policy-step mean): '
                   +number('Contact/left_swing_interval_normal_force_N', ' N')+' / '
                   +number('Contact/right_swing_interval_normal_force_N', ' N'))
+        if 'WBCForce/Reward/support_deficit_points_per_step' in values:
+            print('  Reference support insufficient: '+number('Support/insufficient_percent', '%')
+                  +'; requested/capacity: '+number('Support/requested_force_N', ' N')+' / '
+                  +number('Support/reference_capacity_N', ' N')
+                  +'; mean deficit: '+number('Support/deficit_N', ' N'))
 
     def save(self, path: str, infos=None):
         """Save the model and training information."""

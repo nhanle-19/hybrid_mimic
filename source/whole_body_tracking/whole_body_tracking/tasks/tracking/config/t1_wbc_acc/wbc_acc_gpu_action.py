@@ -52,6 +52,9 @@ class WBCACCGPUAction(WBCACCAction):
         self.last_prediction = None
         self.previous_wrench = None
         self.previous_point_forces = None
+        # Pre-solve vertical support request, available to rewards even when
+        # diagnostic recording is off. Hold it with the policy-step torques.
+        self.requested_support_force = torch.zeros(env.num_envs, device=env.device, dtype=torch.float64)
         self._qp_update_pending = True
         print(f'[INFO] {self.log_prefix} backend={cfg.backend}: {env.num_envs} environments; dynamics and QP on {env.device}, float64')
 
@@ -219,6 +222,10 @@ class WBCACCGPUAction(WBCACCAction):
         masks = self._contact_masks(state)
         result = self.solver.solve(state, ref, self._raw.double(), masks, self.limits,
                                     self.external if self.has_external else None)
+        requested = result['desired_rate'][:, 2]-state['mass']*state['gravity'][2]
+        if self.has_external:
+            requested = requested-self.external[..., 2].sum(-1)
+        self.requested_support_force.copy_(requested.clamp_min(0.).detach())
         failed = result['failed']
         self.qp_failed |= failed
         self.failure_count += failed.long()
@@ -302,6 +309,7 @@ class WBCACCGPUAction(WBCACCAction):
         self.external[ids] = 0
         self._raw[ids] = 0
         self._torques[ids] = 0
+        self.requested_support_force[ids] = 0
         self._qp_update_pending = True
         self.qp_failed[ids] = False
         if self.last_prediction is not None:

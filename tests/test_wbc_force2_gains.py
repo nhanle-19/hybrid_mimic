@@ -92,7 +92,7 @@ def test_gain_penalty_is_relative_quadratic_and_clip_normalized(rewards, reward_
     env.action_manager.get_term('wbc_force').cfg.controller = gain_cfg
     env.action_manager.action = torch.zeros(4, 10, dtype=torch.float64)
     term = rewards.TrackingGainDeviationPenalty(
-        NS(params={}, weight=reward_config.tracking_gain_deviation.weight), env)
+        NS(params={}, weight=-.02), env)  # Explicit opt-in; default weight is zero.
     assert term(env).count_nonzero() == 0
     # Half the maximum deviation has one quarter the cost, for either sign.
     env.action_manager.action[:, 8:] = torch.tensor([[100., 100.], [.5, .5], [-.5, -.5], [100., 0.]])
@@ -162,6 +162,7 @@ def force2_action_module(action_modules, monkeypatch):
 def test_force2_action_initializes_and_resets_gain_outputs(force2_action_module, enabled, randomized):
     module = force2_action_module
     config = module.WBCForceActionCfg()
+    assert config.controller.learned_posture_gains is False
     config.backend, config.domain_randomization = 'osqp', randomized
     config.controller.learned_posture_gains = enabled
     model = WBCACCTorchModel()
