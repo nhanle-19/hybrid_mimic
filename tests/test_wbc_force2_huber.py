@@ -66,19 +66,19 @@ def test_adjusted_com_position_weight_preserves_velocity_cost(rewards, position_
     expected_velocity = -torch.expm1(torch.tensor(-1., dtype=torch.float64))/3
     torch.testing.assert_close(with_velocity-position_only, expected_velocity[None])
     # COM's global weight still applies to all three components.
-    torch.testing.assert_close(term(env)*env.step_dt*cfg.weight*10,
-                               -25*with_velocity, atol=1e-7, rtol=1e-6)
+    torch.testing.assert_close(term(env)*env.step_dt*cfg.weight,
+                               -.25*env.cfg.force_reward_rate*env.step_dt*with_velocity)
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
-def test_huber_retains_per_clip_normalization_and_origin_invariance(rewards, name):
+def test_huber_cost_is_independent_of_clip_length_and_origin(rewards, name):
     env = make_env(frames=15, steps=(0, 5))
     term = getattr(rewards, name)(huber_cfg(), env)
     term.command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
     data = term.command.robot.data
     data.body_com_pos_w[..., 0] += .1
     before = term(env)
-    torch.testing.assert_close(before[0], 2*before[1])
+    torch.testing.assert_close(before[0], before[1])
     shift = torch.tensor([[3., -2., 1.], [-4., 2., 3.]], dtype=torch.float64)
     env.scene.env_origins += shift
     data.body_link_pos_w += shift[:, None]

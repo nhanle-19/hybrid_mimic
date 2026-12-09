@@ -64,7 +64,7 @@ def test_velocity_huber_remains_sensitive_to_fast_swing_errors(rewards, reward_c
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])
-def test_velocity_clip_scaling_and_failure_steps(rewards, reward_config, dt):
+def test_velocity_cost_is_equal_across_clip_lengths_including_failure_steps(rewards, reward_config, dt):
     env = make_env(frames=15, steps=(0, 5), dt=dt)
     command = env.command_manager.get_term('motion')
     command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
@@ -72,8 +72,8 @@ def test_velocity_clip_scaling_and_failure_steps(rewards, reward_config, dt):
     env.termination_manager.terminated[:] = True
     cfg = reward_config.sole_point_velocity
     term = cfg.func(cfg, env)
-    torch.testing.assert_close(term(env)*dt*cfg.weight, torch.tensor([-2.5, -1.25], dtype=torch.float64),
-                               rtol=1e-6, atol=1e-7)
+    torch.testing.assert_close(term(env)*dt*cfg.weight,
+                               torch.full((2,), -.125*env.cfg.force_reward_rate*dt, dtype=torch.float64))
 
 
 @pytest.mark.parametrize('scale', [0., -.2, float('nan'), float('inf')])

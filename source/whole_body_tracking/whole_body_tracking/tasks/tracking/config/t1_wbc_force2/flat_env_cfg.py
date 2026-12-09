@@ -22,14 +22,14 @@ class WBCForceActionsCfg:
 
 @configclass
 class WBCForceRewardsCfg:
-    # Running terms share 100 / reference_frame_count scaling per policy step.
-    # Failure termination is a fixed event cost in the same 100-point clip units.
+    # Running terms share force_reward_rate * step_dt scaling per policy step.
+    # Clip length affects reporting percentages, not the reward for a step.
     # Success reporting requires completion, physical lift and positional tracking.
     # These criteria do not change the per-frame completion reward or termination.
     motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1., params={
         'success_fraction': .9, 'lift_clearance': .005, 'lift_force_max': 5.,
         'com_error_max': .05, 'sole_error_max': .05})
-    # A failed attempt costs 5 points (5% of full-clip progress reward).
+    # A failed attempt costs 5 points, independent of clip length and timestep.
     failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
     # Complement measured unloading with a weaker direct swing-cap cost.
     # Per full-swing corner: 18.75% * cap plus 6.25% for any positive cap,
@@ -78,6 +78,10 @@ class WBCForceRewardsCfg:
 
 
 def configure_wbc_force(cfg):
+    # 0.05 points per policy step at 50 Hz, shared by all running terms.
+    # Expressed per second so changing the timestep preserves the reward rate.
+    # Saved in env.yaml and configurable as env.force_reward_rate.
+    cfg.force_reward_rate = 2.5
     previous = cfg.actions.wbc_acc
     cfg.actions = WBCForceActionsCfg()
     cfg.actions.wbc_force.record_diagnostics = previous.record_diagnostics

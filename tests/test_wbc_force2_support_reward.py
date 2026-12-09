@@ -69,7 +69,7 @@ def test_requested_force_can_exceed_body_weight_without_saturating(rewards, rewa
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])
-def test_clip_scaling_and_failure_step_cost(rewards, reward_config, dt):
+def test_equal_cost_across_clip_lengths_including_failure_steps(rewards, reward_config, dt):
     env = support_env([[0.]*8]*15, [[0.]*8]*15, [.5]*15)
     env.step_dt = dt
     command = env.command_manager.get_term('motion')
@@ -77,8 +77,7 @@ def test_clip_scaling_and_failure_step_cost(rewards, reward_config, dt):
     env.termination_manager.terminated[:] = True
     term = rewards.SupportDeficitPenalty(reward_config.support_deficit, env)
     weighted = term(env)*dt*term.cfg.weight
-    torch.testing.assert_close(weighted, torch.tensor([-4.]*5+[-2.]*10, dtype=torch.float64),
-                               rtol=1e-6, atol=1e-7)  # Shared clip scale uses float32.
+    torch.testing.assert_close(weighted, torch.full((15,), -.2*env.cfg.force_reward_rate*dt, dtype=torch.float64))
     metrics = rewards._metrics(env).drain()
     assert metrics['WBCForce/Reward/support_deficit_points_per_step'] == pytest.approx(weighted.mean().item())
 

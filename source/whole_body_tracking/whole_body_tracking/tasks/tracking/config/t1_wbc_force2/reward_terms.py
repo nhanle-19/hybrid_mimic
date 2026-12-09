@@ -1,8 +1,8 @@
-"""FORCE2 rewards in percentage points of one reference clip.
+"""FORCE2 rewards at a fixed rate, independent of reference clip length.
 
-RewardManager multiplies terms by step_dt. Return rates here so each executed
-reference frame contributes 100 / frame_count before the configured weight.
-Failure termination instead uses a fixed event cost, independent of clip length.
+RewardManager multiplies terms by step_dt. Every running term shares
+env.cfg.force_reward_rate; clip percentages remain reporting metrics only.
+Failure termination instead uses a fixed event cost, independent of timestep.
 """
 import math
 
@@ -92,18 +92,17 @@ def _actual_tracking_geometry(env, command, body_ids, weights, points):
     return com, relative
 
 
-class _MotionScaledTerm(ManagerTermBase):
+class _FixedRateTerm(ManagerTermBase):
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self.command = env.command_manager.get_term(cfg.params.get('command_name', 'motion'))
         self.frame_count = self.command.motion.time_step_total
-        if self.frame_count < 1 or env.step_dt <= 0:
+        if self.frame_count < 1 or not math.isfinite(env.step_dt) or env.step_dt <= 0:
             raise ValueError('FORCE rewards require a nonempty motion and positive control timestep')
         self.step_dt = env.step_dt
-
-    @property
-    def scale(self):
-        return 100. / (_clip_bounds(self.command)[1] * self.step_dt)
+        self.scale = float(env.cfg.force_reward_rate)
+        if not math.isfinite(self.scale) or self.scale <= 0:
+            raise ValueError('force_reward_rate must be finite and positive')
 
 
 class FailureTerminationPenalty(ManagerTermBase):
@@ -119,7 +118,7 @@ class FailureTerminationPenalty(ManagerTermBase):
         return value
 
 
-class SwingContactForcePenalty(_MotionScaledTerm):
+class SwingContactForcePenalty(_FixedRateTerm):
     """Linear measured load during reference whole-foot swing, in body weights.
 
     Every reference sole corner must clear the threshold, with export floor
@@ -172,7 +171,7 @@ class SwingContactForcePenalty(_MotionScaledTerm):
         return value
 
 
-class MotionCompletionReward(_MotionScaledTerm):
+class MotionCompletionReward(_FixedRateTerm):
     """Credit new frames; report completion separately from lift/tracking success."""
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -341,7 +340,7 @@ class MotionCompletionReward(_MotionScaledTerm):
         self.observed_steps[ids] = 0
 
 
-class SwingForcePenalty(_MotionScaledTerm):
+class SwingForcePenalty(_FixedRateTerm):
     """Reduce swing capacity and reward removing each corner's support entirely.
 
     The reference supplies only a reward weight. Actual contact gating and the NN
@@ -386,7 +385,7 @@ class SwingForcePenalty(_MotionScaledTerm):
         return value
 
 
-class FootCapConsistencyPenalty(_MotionScaledTerm):
+class FootCapConsistencyPenalty(_FixedRateTerm):
     """Discourage within-foot cap differences beyond reference tilt allowance.
 
     Each of the six corner pairs prefers equal decoded caps, including when all
@@ -460,7 +459,7 @@ class FootCapConsistencyPenalty(_MotionScaledTerm):
         return value
 
 
-class FalseZeroPenalty(_MotionScaledTerm):
+class FalseZeroPenalty(_FixedRateTerm):
     """Sum reference-contact weights for exact-zero caps in each environment."""
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -475,7 +474,7 @@ class FalseZeroPenalty(_MotionScaledTerm):
         return value
 
 
-class SupportDeficitPenalty(_MotionScaledTerm):
+class SupportDeficitPenalty(_FixedRateTerm):
     """Charge insufficient cap capacity on strictly reference-contact corners.
 
     Compare their summed normal-force ceilings with the executed policy step's
@@ -525,8 +524,8 @@ class SupportDeficitPenalty(_MotionScaledTerm):
         return value
 
 
-class TrackingGainDeviationPenalty(_MotionScaledTerm):
-    """Mean squared relative Kp/Kd deviation, in the clip's 100-point units."""
+class TrackingGainDeviationPenalty(_FixedRateTerm):
+    """Mean squared relative Kp/Kd deviation at the shared running reward rate."""
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -554,7 +553,7 @@ def _huber_tracking_penalty(squared_error, error_scale):
     return torch.where(normalized <= 1., .5*normalized, normalized.clamp_min(1.).sqrt()-.5)
 
 
-class _PositionTrackingPenalty(_MotionScaledTerm):
+class _PositionTrackingPenalty(_FixedRateTerm):
     """Shared normalized Huber position cost, quadratic then unbounded linear."""
     position_loss = 'huber'
 
@@ -603,7 +602,7 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
         return value
 
 
-class SolePointVelocityPenalty(_MotionScaledTerm):
+class SolePointVelocityPenalty(_FixedRateTerm):
     """Track all eight sole corners' world XYZ velocities in every motion phase.
 
     Include linear velocity and omega cross each rotated corner offset on both
@@ -643,7 +642,7 @@ class SolePointVelocityPenalty(_MotionScaledTerm):
         return value
 
 
-class GroundedCornerVelocityPenalty(_MotionScaledTerm):
+class GroundedCornerVelocityPenalty(_FixedRateTerm):
     """Legacy grounded XY velocity term, retained for archived configurations.
 
     The flat ground is stationary, so world XY velocities are ground-relative.
@@ -783,7 +782,7 @@ class COMTrackingPenalty(_PositionTrackingPenalty):
         return value
 
 
-class ForceActionChangePenalty(_MotionScaledTerm):
+class ForceActionChangePenalty(_FixedRateTerm):
     """Squared decoded-cap changes, excluding the first action after reset."""
     def __init__(self, cfg, env):
         super().__init__(cfg, env)

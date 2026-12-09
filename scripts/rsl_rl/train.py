@@ -299,6 +299,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         raise ValueError(f'--motion_dir is not supported by {args_cli.task}')
 
     if hasattr(env_cfg.actions, 'wbc_force'):
+        if hasattr(env_cfg, 'force_reward_rate'):
+            print(f'[FORCE rewards] fixed running rate={env_cfg.force_reward_rate:.8g} points/s; '
+                  'independent of clip length; failure cost is separate', flush=True)
         for name in ('sole_point_tracking', 'com_tracking', 'swing_force', 'false_zero', 'failure_termination'):
             term = getattr(env_cfg.rewards, name, None)
             if term is not None:

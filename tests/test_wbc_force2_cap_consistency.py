@@ -35,7 +35,7 @@ def test_flat_feet_uniform_caps_are_free_and_splits_have_modest_bounded_cost(
     term = cfg.func(cfg, env)
     cost = term(env)/term.scale
     torch.testing.assert_close(cost, cost.new_tensor([0., 0., 0., 1., 1., 2., .01]))
-    # Relative to the 100 / clip_frames progress credit: 2% per maximum split.
+    # Relative to one credited frame: 2% per maximum split.
     torch.testing.assert_close(cost*cfg.weight, cost.new_tensor([0., 0., 0., -.02, -.02, -.04, -.0002]))
     torch.testing.assert_close(env.action_manager.action, before)
     if action_dim == 10:
@@ -280,7 +280,7 @@ def test_real_reference_rotation_and_per_clip_floor_padding_drive_allowance(
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])
-def test_cost_uses_each_clips_length_and_not_control_rate(rewards, reward_config, dt):
+def test_cost_has_equal_per_second_rate_across_clip_lengths(rewards, reward_config, dt):
     env = swing_env([[0.]*8]*5, [[1., 0., 0., 1.]+[0.]*4]*5)
     env.step_dt = dt
     command = env.command_manager.get_term('motion')
@@ -288,10 +288,10 @@ def test_cost_uses_each_clips_length_and_not_control_rate(rewards, reward_config
     cfg = reward_config.foot_cap_consistency
     term = cfg.func(cfg, env)
     per_step = term(env)*dt*cfg.weight
-    torch.testing.assert_close(per_step, torch.tensor([-1., -1., -2/3, -2/3, -2/3], dtype=torch.float64),
-                               atol=1e-6, rtol=1e-6)
-    assert per_step[:2].sum().item() == pytest.approx(-2.)
-    assert per_step[2:].sum().item() == pytest.approx(-2.)
+    expected_rate = -.02*env.cfg.force_reward_rate
+    torch.testing.assert_close(per_step, torch.full((5,), expected_rate*dt, dtype=torch.float64))
+    assert per_step[:2].sum().item()/(2*dt) == pytest.approx(expected_rate)
+    assert per_step[2:].sum().item()/(3*dt) == pytest.approx(expected_rate)
 
 
 @pytest.mark.parametrize('params', [

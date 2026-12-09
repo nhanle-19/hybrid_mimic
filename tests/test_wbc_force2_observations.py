@@ -237,6 +237,7 @@ def test_force2_configuration_uses_contact_lookahead_for_both_networks():
              observations=NS(policy=deepcopy(group), critic=deepcopy(group)), terminations=NS(),
              decimation=10, scene=NS(left_foot_ground_contact=NS(), right_foot_ground_contact=NS()))
     namespace['configure_wbc_force'](cfg)
+    assert cfg.force_reward_rate == 2.5
     for side in ('left', 'right'):
         sensor = getattr(cfg.scene, f'{side}_foot_ground_contact')
         assert sensor.history_length == 10 and sensor.update_period == 0.

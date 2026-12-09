@@ -54,7 +54,7 @@ def make_env(frames=10, dt=.02, steps=(0, 0)):
     action = NS(dynamics=model, cfg=NS(controller=NS(ground_height=0.)))
     sensors = {f'{side}_foot_ground_contact': NS(data=NS(force_matrix_w=torch.zeros(count, 1, 1, 3, dtype=dtype)))
                for side in ('left', 'right')}
-    return NS(num_envs=count, device='cpu', step_dt=dt,
+    return NS(num_envs=count, device='cpu', step_dt=dt, cfg=NS(force_reward_rate=2.5),
               command_manager=NS(get_term=lambda _: command),
               action_manager=NS(get_term=lambda _: action, action=torch.zeros(count, 8)),
               scene=NS(env_origins=origins, sensors=sensors),
@@ -220,9 +220,10 @@ def test_swing_previous_squared_penalty_can_be_selected_for_comparison(rewards, 
     enabled_cfg = NS(params=reward_config.swing_force.params, weight=-.25)
     new = rewards.SwingForcePenalty(enabled_cfg, env)
     torch.testing.assert_close(old(env)/old.scale, torch.tensor([.0256], dtype=torch.float64))
-    # Clip-normalized cost for one foot held at .08 throughout reference swing.
-    torch.testing.assert_close(old(env)*env.step_dt*old.cfg.weight, torch.tensor([-.32], dtype=torch.float64))
-    torch.testing.assert_close(new(env)*env.step_dt*new.cfg.weight, torch.tensor([-31.], dtype=torch.float64))
+    # Costs relative to one credited frame, independent of the clip's duration.
+    credit = env.cfg.force_reward_rate*env.step_dt
+    torch.testing.assert_close(old(env)*env.step_dt*old.cfg.weight, torch.tensor([-.0032*credit], dtype=torch.float64))
+    torch.testing.assert_close(new(env)*env.step_dt*new.cfg.weight, torch.tensor([-.31*credit], dtype=torch.float64))
 
 
 @pytest.mark.parametrize('field,value', [('capacity_exponent', 0.), ('capacity_exponent', -.1),
@@ -323,16 +324,16 @@ def test_corner_velocity_is_zero_and_finite_when_reference_has_no_support(reward
 
 
 @pytest.mark.parametrize('frames,dt', [(10, .02), (100, .01)])
-def test_corner_velocity_preserves_clip_scaling_and_weight(rewards, frames, dt):
+def test_corner_velocity_uses_fixed_rate_across_clip_lengths(rewards, frames, dt):
     env = make_env(frames=frames, dt=dt)
     term = rewards.GroundedCornerVelocityPenalty(velocity_cfg(), env)
     term.command.robot.data.body_link_lin_vel_w[..., 0] = .3
-    torch.testing.assert_close(term(env)*dt*frames*term.cfg.weight,
-                               torch.full((2,), -8., dtype=torch.float64), atol=1e-6, rtol=1e-7)
+    torch.testing.assert_close(term(env)*dt*term.cfg.weight,
+                               torch.full((2,), -.08*env.cfg.force_reward_rate*dt, dtype=torch.float64))
     term.command.time_steps[1] = frames//2
     term.command.motion.clip_bounds = lambda t: (torch.zeros_like(t), torch.where(t == 0, frames//2, frames))
     values = term(env)
-    torch.testing.assert_close(values[0], 2*values[1])
+    torch.testing.assert_close(values[0], values[1])
 
 
 @pytest.mark.parametrize('scale', [0., -.1, float('nan'), float('inf')])
@@ -459,7 +460,7 @@ def test_com_penalizes_linear_and_angular_velocity_with_zero_position_error(rewa
     data.body_com_lin_vel_w[0] += torch.cross(omega.expand_as(offset[0]), offset[0], dim=-1)
     data.body_com_pos_w[0, :, 0] += .05
     expected_all = (.5-2*torch.expm1(torch.tensor(-1., dtype=torch.float64)))/3
-    torch.testing.assert_close(term(env)[0]/term.scale[0], expected_all)
+    torch.testing.assert_close(term(env)[0]/term.scale, expected_all)
 
 
 def test_large_com_position_error_does_not_mask_velocity_improvement(rewards):
@@ -511,30 +512,27 @@ def test_com_rejects_invalid_velocity_scales(rewards, field, scale):
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
 @pytest.mark.parametrize('frames,dt', [(1, .02), (10, .02), (261, .02), (100, .01)])
-def test_tracking_clip_cost_preserves_normalization_without_position_ceiling(rewards, name, frames, dt):
+def test_tracking_fixed_rate_preserves_weights_without_position_ceiling(rewards, name, frames, dt):
     env = make_env(frames=frames, dt=dt)
     term = getattr(rewards, name)(term_cfg(), env)
     data = term.command.robot.data
     # A COM displacement with fixed sole poses exercises both tracking terms.
     data.body_com_pos_w += torch.tensor([.03, .04, 0.], dtype=torch.float64)
     divisor = 1. if name == 'SolePointTrackingPenalty' else 3.
-    expected = torch.tensor(-25*.5/divisor, dtype=torch.float64)
-    # Shared per-clip scaling is float32, including when geometry is float64.
-    torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames, expected.expand(2), atol=4e-6, rtol=1e-7)
+    expected = torch.tensor(-.25*.5/divisor*env.cfg.force_reward_rate*dt, dtype=torch.float64)
+    torch.testing.assert_close(term(env)*dt*term.cfg.weight, expected.expand(2))
     data.body_com_pos_w += 100.
     data.body_com_lin_vel_w += 1000.
     data.body_link_ang_vel_w += 1000.
     env.termination_manager.terminated[:] = True
     position_cost = torch.tensor([100.03, 100.04, 100.], dtype=torch.float64).norm()/.05-.5
     velocity_cost = 0. if name == 'SolePointTrackingPenalty' else 2.
-    expected_large = -25*(position_cost+velocity_cost)/divisor
-    # Unbounded costs amplify the float32 per-clip scale's rounding error.
-    torch.testing.assert_close(term(env)*dt*term.cfg.weight*frames,
-                               expected_large.expand(2), atol=4e-6, rtol=3e-7)
+    expected_large = -.25*(position_cost+velocity_cost)/divisor*env.cfg.force_reward_rate*dt
+    torch.testing.assert_close(term(env)*dt*term.cfg.weight, expected_large.expand(2))
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
-def test_tracking_normalizes_per_clip_in_a_motion_library(rewards, name):
+def test_tracking_cost_is_equal_across_clips_in_a_motion_library(rewards, name):
     env = make_env(frames=15, steps=(0, 5))
     term = getattr(rewards, name)(term_cfg(), env)
     term.command.motion.clip_bounds = lambda frame: (torch.where(frame < 5, 0, 5), torch.where(frame < 5, 5, 10))
@@ -542,7 +540,7 @@ def test_tracking_normalizes_per_clip_in_a_motion_library(rewards, name):
     data.body_com_pos_w += .01
     values = term(env)
     assert (values > 0).all()
-    torch.testing.assert_close(values[0], 2*values[1])
+    torch.testing.assert_close(values[0], values[1])
 
 
 @pytest.mark.parametrize('name', ['SolePointTrackingPenalty', 'COMTrackingPenalty'])
@@ -550,6 +548,14 @@ def test_tracking_normalizes_per_clip_in_a_motion_library(rewards, name):
 def test_tracking_rejects_invalid_error_scale(rewards, name, scale):
     with pytest.raises(ValueError, match='error_scale'):
         getattr(rewards, name)(term_cfg(scale), make_env())
+
+
+@pytest.mark.parametrize('rate', [0., -1., float('nan'), float('inf')])
+def test_running_reward_rate_must_be_finite_and_positive(rewards, rate):
+    env = make_env()
+    env.cfg.force_reward_rate = rate
+    with pytest.raises(ValueError, match='force_reward_rate'):
+        rewards.SolePointTrackingPenalty(term_cfg(), env)
 
 
 @pytest.fixture

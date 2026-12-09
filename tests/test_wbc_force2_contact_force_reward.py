@@ -11,7 +11,7 @@ from test_wbc_force2_rewards import (
 
 def measured_env(frames=10, steps=(0,), dt=.02, substeps=10, cache_clearance=True):
     env = make_env(frames=frames, steps=steps, dt=dt)
-    env.cfg = NS(decimation=substeps)
+    env.cfg.decimation = substeps
     env.physics_dt = dt/substeps
     env.action_manager.get_term('wbc_force').dynamics.gravity = torch.tensor([0., 0., -9.81], dtype=torch.float64)
     if cache_clearance:
@@ -105,7 +105,7 @@ def test_export_padding_does_not_turn_stance_into_swing(rewards, reward_config, 
 
 
 @pytest.mark.parametrize('dt,substeps', [(.01, 5), (.02, 10), (.04, 20)])
-def test_force_reward_retains_per_clip_units_and_charges_failure_steps(rewards, reward_config, dt, substeps):
+def test_force_cost_is_equal_across_clip_lengths_including_failure_steps(rewards, reward_config, dt, substeps):
     env = measured_env(frames=15, steps=(0, 5), dt=dt, substeps=substeps)
     command = env.command_manager.get_term('motion')
     command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
@@ -113,9 +113,10 @@ def test_force_reward_retains_per_clip_units_and_charges_failure_steps(rewards, 
     history(env)[..., 2] = term.body_weight/2
     env.termination_manager.terminated[:] = True
     weighted = term(env)*dt*term.cfg.weight
-    torch.testing.assert_close(weighted, torch.tensor([-5., -2.5]), check_dtype=False)
+    expected = -.25*env.cfg.force_reward_rate*dt
+    torch.testing.assert_close(weighted, torch.full((2,), expected), check_dtype=False)
     logs = rewards._metrics(env).drain()
-    assert logs['WBCForce/Reward/swing_contact_force_points_per_step'] == pytest.approx(-3.75)
+    assert logs['WBCForce/Reward/swing_contact_force_points_per_step'] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize('field,value', [('history_length', 1), ('update_period', .02)])

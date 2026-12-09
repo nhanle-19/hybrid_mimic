@@ -56,7 +56,7 @@ def test_completion_requires_ninety_percent_physical_lift_and_tracking(rewards, 
                 data.body_com_pos_w[:, 2, 0] += .1
         env.termination_manager.terminated[:] = mode == 'failure' and frame == 9
         # Reporting thresholds must not change the existing progress reward.
-        expected_credit = 0. if env.termination_manager.terminated.item() else 10.
+        expected_credit = 0. if env.termination_manager.terminated.item() else env.cfg.force_reward_rate*env.step_dt
         assert (term(env)*env.step_dt).item() == pytest.approx(expected_credit)
     term.reset()
     logs = rewards._metrics(env).drain()
@@ -119,19 +119,27 @@ def test_failure_before_first_swing_still_counts_as_failed_success_attempt(rewar
     assert logs['WBCForce/FullMotion/success_percent'] == 0.
 
 
-def test_suffix_and_multi_clip_bounds_do_not_include_other_clips(rewards, reward_config):
+@pytest.mark.parametrize('dt', [.01, .02, .04])
+@pytest.mark.parametrize('rate', [1., 2.5])
+def test_equal_step_credit_preserves_suffix_and_multi_clip_reporting(rewards, reward_config, dt, rate):
     swing = torch.zeros(15, 2, dtype=torch.bool)
     swing[5:, 0] = True
     env = success_env(frames=15, starts=(0, 5, 13), swing=swing)
+    env.step_dt = dt
+    env.cfg.force_reward_rate = rate
     command = env.command_manager.get_term('motion')
     command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
     command.motion.num_clips, command.motion.clip_names = 2, ['stand', 'walk']
     command.motion.frame_clip_ids = torch.cat((torch.zeros(5, dtype=torch.long), torch.ones(10, dtype=torch.long)))
     term = rewards.MotionCompletionReward(reward_config.motion_completion, env)
+    points = torch.zeros(3)
     for step in range(10):
         command.time_steps[:] = torch.tensor([min(step, 4), 5+step, min(13+step, 14)])
         follow_reference(env, rewards)
-        term(env)
+        points += term(env)*dt*term.cfg.weight
+    # Full short clip, full long clip, and a two-frame suffix: identical credit
+    # per executed frame. Held endpoints and skipped prefixes add nothing.
+    torch.testing.assert_close(points, torch.tensor([5., 10., 2.])*rate*dt)
     torch.testing.assert_close(term.requested_swing_steps, torch.tensor([[0, 0], [10, 0], [2, 0]]))
     torch.testing.assert_close(term.observed_steps, torch.tensor([5, 10, 2]))
     term.reset()

@@ -87,7 +87,7 @@ def test_gain_actions_reach_physical_qp_and_match_independent_fixed_gain_solves(
 
 
 @pytest.mark.parametrize('frames,dt', [(10, .02), (200, .01)])
-def test_gain_penalty_is_relative_quadratic_and_clip_normalized(rewards, reward_config, gain_cfg, frames, dt):
+def test_gain_penalty_is_relative_quadratic_at_fixed_rate(rewards, reward_config, gain_cfg, frames, dt):
     env = tracking_env(frames=frames, steps=(0, 0, 0, 0), dt=dt)
     env.action_manager.get_term('wbc_force').cfg.controller = gain_cfg
     env.action_manager.action = torch.zeros(4, 10, dtype=torch.float64)
@@ -97,18 +97,19 @@ def test_gain_penalty_is_relative_quadratic_and_clip_normalized(rewards, reward_
     # Half the maximum deviation has one quarter the cost, for either sign.
     env.action_manager.action[:, 8:] = torch.tensor([[100., 100.], [.5, .5], [-.5, -.5], [100., 0.]])
     env.action_manager.action[1:3, 8:] = torch.atanh(torch.tensor([[.5, .5], [-.5, -.5]]))
-    total = term(env)*dt*frames*term.cfg.weight
-    torch.testing.assert_close(total, total.new_tensor([-.5, -.125, -.125, -.25]), atol=1e-6, rtol=1e-7)
+    per_step = term(env)*dt*term.cfg.weight
+    expected = per_step.new_tensor([-.005, -.00125, -.00125, -.0025])*env.cfg.force_reward_rate*dt
+    torch.testing.assert_close(per_step, expected)
     # Even maximum gain deviation leaves at least 99.5% of a surviving frame's
     # completion credit before the separate contact/tracking penalties.
     completion = rewards.MotionCompletionReward(NS(params={}, weight=reward_config.motion_completion.weight), env)
-    alive = (completion(env)*dt*completion.cfg.weight).to(total)
+    alive = (completion(env)*dt*completion.cfg.weight).to(per_step)
     assert (alive > 0).all()
-    assert ((alive+total/frames) >= alive*.995-1e-8).all()
+    assert ((alive+per_step) >= alive*.995-1e-8).all()
     # Relative penalty is unchanged by different configured nominal gains.
     gain_cfg.posture_position_gain *= 2
     gain_cfg.posture_velocity_gain *= 3
-    torch.testing.assert_close(term(env)*dt*frames*term.cfg.weight, total)
+    torch.testing.assert_close(term(env)*dt*term.cfg.weight, per_step)
     gain_cfg.learned_posture_gains = False
     env.action_manager.action = env.action_manager.action[:, :8]
     assert term(env).count_nonzero() == 0

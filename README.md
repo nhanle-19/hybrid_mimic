@@ -543,8 +543,8 @@ python scripts/rsl_rl/train.py \
 `--motion_dir` is an alias for `--motion_file`. Each reset selects a clip with
 equal probability, then samples its phase adaptively; 20% of starts are at that
 clip's frame zero. Each episode ends at its own clip boundary. Reference
-lookahead, derivative calculations, unloading lead-in and 100-point reward
-normalization remain within that clip. Each clip reports
+lookahead, derivative calculations and unloading lead-in remain within that
+clip. Running rewards use the same fixed rate for every clip. Each clip reports
 `WBCForce/Motion/<clip_name>/full_completion_percent` and `full_success_percent`
 among ended episodes that started at frame zero. Completion requires executing
 the clip through its final frame without a termination failure. Success also
@@ -638,13 +638,32 @@ The reference-support capacity deficit has weight **-0.4** and uses the
 controller's requested vertical force. There is no force-gap or
 excess-capacity penalty.
 
+All running terms use the same fixed rate, **2.5 points per simulated second**
+before their individual weights. At 50 Hz, a newly executed, nonfailed frame
+earns **0.05 alive points**, independent of clip length or sampled start phase:
+
+```text
+r_step = step_dt * force_reward_rate * (alive_new_frame + weighted_running_terms)
+         - 5 * failed
+force_reward_rate = 2.5
+```
+
+`env.force_reward_rate` is saved in `params/env.yaml` and printed at startup.
+The rate is constant across datasets; it is never calculated from loaded clip
+lengths. The relative running-term weights stay unchanged. A full 20-second
+clip earns 50 alive points and a full 60-second clip earns 150, before costs.
+Completion and success percentages still use the original clip/suffix lengths
+for reporting. Sampling, episode boundaries, PPO discounting and advantage
+normalization are unchanged. The fixed rate applies on the next training
+launch; it does not modify an already running process or retrain a checkpoint.
+
 `failure_termination` has weight **-5** and charges **5 points once per failed
-attempt**, equivalent to 5% of a full clip's progress reward, independent of
+attempt**, equivalent to two seconds of alive reward, independent of
 motion length, sampled start phase, or control rate.
 It uses the failure termination flag (torso height/orientation or QP failure),
 so normal clip completion and pure timeouts incur no cost. A failure on the
 final reference frame still incurs the penalty. The term cancels the reward
-manager's timestep multiplier; unlike the running costs, it is not divided by
+manager's timestep multiplier; neither it nor the running costs is divided by
 clip length. It logs `WBCForce/Reward/failure_termination_points_per_step`.
 New launches load these defaults;
 editing them does not alter an already running process.
@@ -702,7 +721,7 @@ with weight **-0.5**, alongside the direct swing-cap cost:
 s_f = 1 if every reference sole corner on foot f clears 0.005 m, otherwise 0
 Fbar_f = mean over this policy step's physics substeps of |measured ground Fz_f|
 L_contact = sum_f(s_f * Fbar_f / nominal_robot_body_weight)
-r_contact_per_step = -0.5 * (100 / clip_frame_count) * L_contact
+r_contact_per_step = -0.5 * step_dt * force_reward_rate * L_contact
 ```
 
 Reference clearance removes the recorded export floor padding. A raised toe
@@ -733,7 +752,7 @@ contact_i = (reference_corner_clearance_i <= 0.001 m)
 F_required = max(nominal_mg + desired_momentum_rate_z - known_external_Fz, 0)
 F_capacity = sum_i(contact_i * decoded_cap_i * corner_force_max_i)
 L_support = max(F_required - F_capacity, 0) / nominal_mg
-r_support_per_step = -0.4 * (100 / clip_frame_count) * L_support
+r_support_per_step = -0.4 * step_dt * force_reward_rate * L_support
 ```
 
 Apply this only when at least one reference corner meets the contact threshold;
@@ -797,7 +816,7 @@ excess_ij = distance(c_i - c_j, interval[min(0, a_ij), max(0, a_ij)])
 both_lifted = min(h_reference) > 0.005 and min(h_actual) > 0.005
 active = not both_lifted
 L_consistency = sum_feet(active * 1.5 * mean_six_pairs(excess_ij**2))
-r_consistency_per_step = -0.02 * (100 / clip_frame_count) * L_consistency
+r_consistency_per_step = -0.02 * step_dt * force_reward_rate * L_consistency
 ```
 
 The smoothstep input is clamped to `[0, 1]`. A flat-foot `[1, 0, 0, 1]`
@@ -915,7 +934,8 @@ linear velocities, matching the reference velocity observations. Adjust
 The former grounded XY velocity class remains available for archived
 configurations but is absent from the current reward configuration.
 
-All costs retain the shared `100 / clip_frame_count` per-step normalization.
+All running costs use the shared `step_dt * force_reward_rate` scale, independent
+of clip length. Percentage diagnostics remain normalized for reporting only.
 These changes apply to future training; existing checkpoints retain their
 learned behavior until trained with the revised rewards.
 
@@ -990,10 +1010,10 @@ The defaults come from `posture_position_gain` and `posture_velocity_gain`, and
 range (default `0.5`, strictly between zero and one).
 
 The optional `tracking_gain_deviation` term penalizes
-`mean(((Kp/Kp_default)-1)^2, ((Kd/Kd_default)-1)^2)`, with the shared clip scaling.
+`mean(((Kp/Kp_default)-1)^2, ((Kd/Kd_default)-1)^2)`, with the shared fixed reward rate.
 Its default weight stays zero even when learned gains are explicitly enabled;
 set `env.rewards.tracking_gain_deviation.weight` separately to regularize them.
-For example, weight -0.02 charges 0.5 points for a full clip at 50% deviation.
+For example, weight -0.02 charges 0.0125 points per second at 50% deviation.
 Diagnostics and ONNX metadata include the decoded gains or their mapping.
 
 Switching between fixed and learned gains changes the actor output and critic
