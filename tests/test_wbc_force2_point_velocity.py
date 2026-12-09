@@ -1,21 +1,26 @@
-"""All-phase XYZ sole velocity tracking, including swing and foot rotation."""
+"""Archived all-phase velocity class, retained for older configurations."""
 from types import SimpleNamespace as NS
 
 import pytest
 import torch
 
-from test_wbc_force2_rewards import make_env, rewards, force_rewards, reward_config
+from test_wbc_force2_rewards import make_env, rewards, force_rewards
+
+
+@pytest.fixture
+def archived_velocity_cfg(rewards):
+    return NS(func=rewards.SolePointVelocityPenalty, params={'velocity_error_scale': .2}, weight=-.25)
 
 
 @pytest.mark.parametrize('axis', [0, 1, 2])
-def test_velocity_tracks_every_axis_during_stance_and_swing(rewards, reward_config, axis):
+def test_velocity_tracks_every_axis_during_stance_and_swing(rewards, archived_velocity_cfg, axis):
     env = make_env(frames=2, steps=(0, 1))
     command = env.command_manager.get_term('motion')
     motion, data = command.motion, command.robot.data
     motion._body_pos_w[1, [0, 2], 2] += 1.  # Both reference feet airborne.
     motion._body_lin_vel_w[:, [0, 2], axis] = .2
     data.body_link_lin_vel_w[:, [0, 2], axis] = .2
-    cfg = reward_config.sole_point_velocity
+    cfg = archived_velocity_cfg
     term = cfg.func(cfg, env)
     torch.testing.assert_close(term(env), torch.zeros(2, dtype=torch.float64))
     # A stationary foot misses the requested velocity in either phase.
@@ -30,7 +35,7 @@ def test_velocity_tracks_every_axis_during_stance_and_swing(rewards, reward_conf
     torch.testing.assert_close(term(env)/term.scale, expected)
 
 
-def test_velocity_uses_rotated_corner_offsets_and_angular_velocity(rewards, reward_config):
+def test_velocity_uses_rotated_corner_offsets_and_angular_velocity(rewards, archived_velocity_cfg):
     env = make_env(steps=(0,))
     command = env.command_manager.get_term('motion')
     motion, data = command.motion, command.robot.data
@@ -41,7 +46,7 @@ def test_velocity_uses_rotated_corner_offsets_and_angular_velocity(rewards, rewa
     data.body_link_quat_w[:, 2] = quat
     motion._body_ang_vel_w[:, 2, 1] = 1.
     data.body_link_ang_vel_w[:, 2, 1] = 1.
-    cfg = reward_config.sole_point_velocity
+    cfg = archived_velocity_cfg
     term = cfg.func(cfg, env)
     torch.testing.assert_close(term(env), torch.zeros(1, dtype=torch.float64))
     data.body_link_ang_vel_w[:, 2] = 0.
@@ -51,9 +56,9 @@ def test_velocity_uses_rotated_corner_offsets_and_angular_velocity(rewards, rewa
     torch.testing.assert_close(term(env)/term.scale, torch.tensor([expected], dtype=torch.float64))
 
 
-def test_velocity_huber_remains_sensitive_to_fast_swing_errors(rewards, reward_config):
+def test_velocity_huber_remains_sensitive_to_fast_swing_errors(rewards, archived_velocity_cfg):
     env = make_env(steps=(0,)*5)
-    cfg = reward_config.sole_point_velocity
+    cfg = archived_velocity_cfg
     term = cfg.func(cfg, env)
     speed = torch.tensor([0., .1, .2, .4, .8], dtype=torch.float64)
     term.command.robot.data.body_link_lin_vel_w[:, [0, 2], 2] = speed[:, None]
@@ -64,13 +69,13 @@ def test_velocity_huber_remains_sensitive_to_fast_swing_errors(rewards, reward_c
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])
-def test_velocity_cost_is_equal_across_clip_lengths_including_failure_steps(rewards, reward_config, dt):
+def test_velocity_cost_is_equal_across_clip_lengths_including_failure_steps(rewards, archived_velocity_cfg, dt):
     env = make_env(frames=15, steps=(0, 5), dt=dt)
     command = env.command_manager.get_term('motion')
     command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
     command.robot.data.body_link_lin_vel_w[:, [0, 2], 2] = .2
     env.termination_manager.terminated[:] = True
-    cfg = reward_config.sole_point_velocity
+    cfg = archived_velocity_cfg
     term = cfg.func(cfg, env)
     torch.testing.assert_close(term(env)*dt*cfg.weight,
                                torch.full((2,), -.125*env.cfg.force_reward_rate*dt, dtype=torch.float64))

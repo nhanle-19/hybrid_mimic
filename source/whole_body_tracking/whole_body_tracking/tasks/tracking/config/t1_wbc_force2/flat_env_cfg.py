@@ -10,7 +10,7 @@ from .motion import WBCForceTrainingMotion
 from .reward_terms import (
     MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty, SwingContactForcePenalty,
     ForceActionChangePenalty, FootCapConsistencyPenalty, FalseZeroPenalty, SupportDeficitPenalty,
-    SolePointVelocityPenalty,
+    GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
 )
 
@@ -29,12 +29,13 @@ class WBCForceRewardsCfg:
     motion_completion = RewardTermCfg(func=MotionCompletionReward, weight=1., params={
         'success_fraction': .9, 'lift_clearance': .005, 'lift_force_max': 5.,
         'com_error_max': .05, 'sole_error_max': .05})
-    # A failed attempt costs 5 points, independent of clip length and timestep.
-    failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-5.)
+    # A failed attempt costs 5% of the full selected clip's alive budget,
+    # including when adaptive sampling starts partway through the clip.
+    failure_termination = RewardTermCfg(func=FailureTerminationPenalty, weight=-.05)
     # Complement measured unloading with a weaker direct swing-cap cost.
-    # Per full-swing corner: 18.75% * cap plus 6.25% for any positive cap,
+    # Per full-swing corner: 7.5% * cap plus 2.5% for any positive cap,
     # in frame-progress units.
-    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.25,
+    swing_force = RewardTermCfg(func=SwingForcePenalty, weight=-.1,
         params={'clearance_start': .001, 'clearance_full': .005, 'unload_lead_time': 0.,
                 'capacity_exponent': 1., 'nonzero_fraction': .25})
     # Penalize physical load during clear whole-foot swing. Linear to zero and
@@ -59,16 +60,16 @@ class WBCForceRewardsCfg:
     # capacity is free. The target is the QP's current vertical force request.
     support_deficit = RewardTermCfg(func=SupportDeficitPenalty, weight=-.4,
                                    params={'contact_clearance': .001})
-    # Track all eight corners' XYZ velocities in stance and swing, using the
-    # same Huber shape as position tracking and a 0.2 m/s transition.
-    sole_point_velocity = RewardTermCfg(func=SolePointVelocityPenalty, weight=-.25,
-                                       params={'velocity_error_scale': .2})
+    # Track reference-grounded corners' XY velocity, including intended slides.
+    # Squared errors saturate at 0.2 m/s; swing and vertical motion are exempt.
+    grounded_corner_velocity = RewardTermCfg(func=GroundedCornerVelocityPenalty, weight=-.1,
+        params={'velocity_error_scale': .2, 'clearance_start': .001, 'clearance_full': .005})
     # Fixed posture PD is the default; no learned-gain regularization.
     tracking_gain_deviation = RewardTermCfg(func=TrackingGainDeviationPenalty, weight=0.)
     # Huber position costs retain sensitivity beyond the 5 cm transition.
-    # A 5 cm error at every corner of one foot costs 6.25% of frame progress
+    # A 5 cm error at every corner of one foot costs 10% of frame progress
     # when the other foot is on target. COM and velocity weights stay separate.
-    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.25,
+    sole_point_tracking = RewardTermCfg(func=SolePointTrackingPenalty, weight=-.4,
                                       params={'error_scale': .05})
     # Increase COM position weight moderately to strengthen balance;
     # keep the global weight and both velocity contributions unchanged.

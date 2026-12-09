@@ -72,7 +72,9 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_showcase30.sh
 The launcher selects `Tracking-WBC-FORCE-T1-v0`, `cuda:0`, writable Warp caches,
 W&B (`--logger wandb --log_project_name hybrid_mimic`), and the fixed reward rate
 of 2.5 points/second: **0.05 alive reward per 50 Hz step**, independent of clip
-length. Use an existing W&B login/API-key environment or `wandb login`.
+length. Failure costs 5% of the full selected clip's alive budget; grounded XY
+velocity, swing-cap and sole-position weights are -0.1, -0.1 and -0.4.
+Use an existing W&B login/API-key environment or `wandb login`.
 Trailing arguments can override the environment count or iteration budget.
 Clip selection remains uniform (1/30 probability per draw), with adaptive start
 phases within clips; equal clip probability does not imply equal frame exposure.

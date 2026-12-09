@@ -573,7 +573,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert not hasattr(config, 'joint_tracking') and not hasattr(rewards, 'JointTrackingPenalty')
     assert config.sole_point_tracking.func is rewards.SolePointTrackingPenalty
     assert config.com_tracking.func is rewards.COMTrackingPenalty
-    assert config.sole_point_tracking.weight == -.25
+    assert config.sole_point_tracking.weight == -.4
     assert config.sole_point_tracking.params == {'error_scale': .05}
     assert config.com_tracking.weight == -.25
     assert config.com_tracking.params == {
@@ -582,7 +582,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.motion_completion.weight == 1.
     assert config.motion_completion.params == {'success_fraction': .9, 'lift_clearance': .005,
         'lift_force_max': 5., 'com_error_max': .05, 'sole_error_max': .05}
-    assert config.swing_force.weight == -.25
+    assert config.swing_force.weight == -.1
     assert config.swing_contact_force.func is rewards.SwingContactForcePenalty
     assert config.swing_contact_force.weight == -.5
     assert config.swing_contact_force.params == {'swing_clearance': .005}
@@ -599,32 +599,75 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.support_deficit.weight == -.4
     assert config.support_deficit.params == {'contact_clearance': .001}
     assert config.failure_termination.func is rewards.FailureTerminationPenalty
-    assert config.failure_termination.weight == -5.
+    assert config.failure_termination.weight == -.05
     assert not hasattr(config, 'force_cap_gap') and not hasattr(rewards, 'ForceCapGapPenalty')
     assert not hasattr(config, 'force_excess')
-    assert not hasattr(config, 'grounded_corner_velocity')
-    assert config.sole_point_velocity.func is rewards.SolePointVelocityPenalty
-    assert config.sole_point_velocity.weight == -.25
-    assert config.sole_point_velocity.params == {'velocity_error_scale': .2}
+    assert not hasattr(config, 'sole_point_velocity')
+    assert config.grounded_corner_velocity.func is rewards.GroundedCornerVelocityPenalty
+    assert config.grounded_corner_velocity.weight == -.1
+    assert config.grounded_corner_velocity.params == {
+        'velocity_error_scale': .2, 'clearance_start': .001, 'clearance_full': .005}
     assert config.tracking_gain_deviation.weight == 0.
 
 
 @pytest.mark.parametrize('dt', [.01, .02, .04])
-def test_failure_penalty_is_fixed_and_distinguishes_completion_from_failure(rewards, reward_config, dt):
-    env = make_env(frames=15, dt=dt, steps=(1, 4, 8, 14))
+def test_failure_penalty_uses_full_selected_clip_not_suffix_or_library(rewards, reward_config, dt):
+    env = make_env(frames=15, dt=dt, steps=(1, 4, 2, 5, 8, 14))
     command = env.command_manager.get_term('motion')
     command.motion.clip_bounds = lambda f: (torch.where(f < 5, 0, 5), torch.where(f < 5, 5, 10))
-    # Continuing; completed short clip; failed long clip; failure at clip end.
-    env.termination_manager.terminated[:] = torch.tensor([False, False, True, True])
-    env.termination_manager.time_outs = torch.tensor([False, True, False, True])
+    # Continuing; completed short clip; failed short clip; failed long clip at
+    # its start, middle and end. The final failure also has a timeout flag.
+    env.termination_manager.terminated[:] = torch.tensor([False, False, True, True, True, True])
+    env.termination_manager.time_outs = torch.tensor([False, True, False, False, False, True])
     cfg = reward_config.failure_termination
     term = cfg.func(cfg, env)
-    torch.testing.assert_close(term(env)*cfg.weight*dt, torch.tensor([0., 0., -5., -5.]))
+    expected = torch.tensor([0., 0., 5., 10., 10., 10.])*(-.05*env.cfg.force_reward_rate*dt)
+    torch.testing.assert_close(term(env)*cfg.weight*dt, expected)
     logs = rewards._metrics(env).drain()
-    assert logs['WBCForce/Reward/failure_termination_points_per_step'] == pytest.approx(-2.5)
+    assert logs['WBCForce/Reward/failure_termination_points_per_step'] == pytest.approx(expected.mean().item())
     # After reset, an earlier failure must not keep charging the new attempt.
     env.termination_manager.terminated.zero_()
-    torch.testing.assert_close(term(env)*cfg.weight*dt, torch.zeros(4))
+    torch.testing.assert_close(term(env)*cfg.weight*dt, torch.zeros(6))
+
+
+@pytest.mark.parametrize('dt', [.01, .02, .04])
+@pytest.mark.parametrize('rate', [1., 2.5])
+def test_failure_cost_is_five_percent_of_alive_budget_for_same_clip_durations(
+        rewards, reward_config, dt, rate):
+    # Resampling 2 s and 10 s clips at a different control rate must preserve
+    # their event costs; only the number of credited control steps changes.
+    short, long = round(2./dt), round(10./dt)
+    env = make_env(frames=short+long, dt=dt, steps=(0, short))
+    env.cfg.force_reward_rate = rate
+    motion = env.command_manager.get_term('motion').motion
+    motion.clip_bounds = lambda f: (torch.where(f < short, 0, short), torch.where(f < short, short, long))
+    env.termination_manager.terminated.fill_(True)
+    cfg = reward_config.failure_termination
+    term = cfg.func(cfg, env)
+    torch.testing.assert_close(term(env)*cfg.weight*dt, torch.tensor([2., 10.])*(-.05*rate))
+
+
+def test_single_front_kick_failure_cost_is_five_percent_of_its_alive_budget(rewards, reward_config):
+    env = make_env(frames=115, steps=(0, 70, 114))
+    env.termination_manager.terminated.fill_(True)
+    cfg = reward_config.failure_termination
+    term = cfg.func(cfg, env)
+    torch.testing.assert_close(term(env)*cfg.weight*env.step_dt, torch.full((3,), -.2875))
+
+
+def test_active_grounded_velocity_cost_preserves_sliding_exempts_swing_and_is_bounded(rewards, reward_config):
+    env = make_env(frames=2, steps=(0, 0, 0, 1))
+    command = env.command_manager.get_term('motion')
+    command.motion._body_lin_vel_w[:, [0, 2], 0] = .3
+    command.motion._body_pos_w[1, [0, 2], 2] += .1
+    data = command.robot.data
+    data.body_link_lin_vel_w[:, [0, 2], 0] = torch.tensor([.3, 0., 100., 100.], dtype=torch.float64)[:, None]
+    data.body_link_lin_vel_w[..., 2] = 100.
+    cfg = reward_config.grounded_corner_velocity
+    term = cfg.func(cfg, env)
+    # Intended slide; stopped grounded feet; large grounded error; full swing.
+    torch.testing.assert_close(term(env, **cfg.params)*cfg.weight*env.step_dt,
+                               torch.tensor([0., -.005, -.005, 0.], dtype=torch.float64))
 
 
 def test_force2_long_clip_reaches_its_boundary_without_fixed_timeout(rewards):

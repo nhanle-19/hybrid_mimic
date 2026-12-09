@@ -632,7 +632,7 @@ privileged inputs and all eight previous actions (ten if learned PD is enabled).
 FORCE reward terms are shared across clips: completion, failure termination,
 action change, foot-cap consistency, sole-point XYZ velocity and position,
 COM tracking, and contact costs. Gain deviation is disabled with fixed PD.
-The swing-cap term has weight **-0.25** and measured swing force **-0.5**;
+The swing-cap term has weight **-0.1** and measured swing force **-0.5**;
 reference-contact false-zero protection is restored at **-0.1**.
 The reference-support capacity deficit has weight **-0.4** and uses the
 controller's requested vertical force. There is no force-gap or
@@ -644,27 +644,32 @@ earns **0.05 alive points**, independent of clip length or sampled start phase:
 
 ```text
 r_step = step_dt * force_reward_rate * (alive_new_frame + weighted_running_terms)
-         - 5 * failed
+         - 0.05 * full_clip_alive_budget * failed
+full_clip_alive_budget = clip_frame_count * step_dt * force_reward_rate
 force_reward_rate = 2.5
 ```
 
 `env.force_reward_rate` is saved in `params/env.yaml` and printed at startup.
 The rate is constant across datasets; it is never calculated from loaded clip
-lengths. The relative running-term weights stay unchanged. A full 20-second
+lengths. A full 20-second
 clip earns 50 alive points and a full 60-second clip earns 150, before costs.
 Completion and success percentages still use the original clip/suffix lengths
 for reporting. Sampling, episode boundaries, PPO discounting and advantage
 normalization are unchanged. The fixed rate applies on the next training
 launch; it does not modify an already running process or retrain a checkpoint.
 
-`failure_termination` has weight **-5** and charges **5 points once per failed
-attempt**, equivalent to two seconds of alive reward, independent of
-motion length, sampled start phase, or control rate.
+`failure_termination` has weight **-0.05**, interpreted as **5% of the full
+selected clip's potential alive reward**, charged once per failed attempt.
+At the default rate the cost is `0.125 * clip_duration_seconds`: a 2.3-second
+front kick costs 0.2875 points; a 29.3-second clip costs 3.6625 points.
+The full clip duration is used even for an attempt sampled partway through it;
+elapsed attempt time and other clips in the library do not change the charge.
 It uses the failure termination flag (torso height/orientation or QP failure),
 so normal clip completion and pure timeouts incur no cost. A failure on the
-final reference frame still incurs the penalty. The term cancels the reward
-manager's timestep multiplier; neither it nor the running costs is divided by
-clip length. It logs `WBCForce/Reward/failure_termination_points_per_step`.
+final reference frame still incurs the penalty. Clip duration is its frame
+count times the control timestep, consistent with one executed frame per step.
+Neither the running rewards nor failure cost is divided by clip length.
+It logs `WBCForce/Reward/failure_termination_points_per_step`.
 New launches load these defaults;
 editing them does not alter an already running process.
 
@@ -677,7 +682,7 @@ reference poses, tracking targets, and actual lift clearance above the physical
 floor retain their existing meaning. Restart training to load the correction;
 already-running processes and saved log values do not change.
 
-The swing-cap cost, enabled with weight **-0.25**, encourages the policy
+The swing-cap cost, enabled with weight **-0.1**, encourages the policy
 to remove unavailable support from the QP. With decoded corner cap `c_i` in
 `[0, 1]` and the smooth reference swing weight `s_i` (1–5 mm), its cost is:
 
@@ -693,10 +698,10 @@ costs 10% of frame progress, so zeroing all four grounded support corners costs
 at full reference swing. It penalizes exact zero only; the separate
 `support_deficit` term below also penalizes insufficient positive capacity.
 At full reference swing, each positive cap
-costs **18.75% times its magnitude plus 6.25% of frame progress**. Reaching exact
+costs **7.5% times its magnitude plus 2.5% of frame progress**. Reaching exact
 zero removes that corner's entire cost. Thus four tiny positive swing caps
-still cost about 25% of progress, while four zero caps cost nothing. Four caps
-at one cost 100%. Reward weights alone do not imply equal contributions:
+still cost about 10% of progress, while four zero caps cost nothing. Four caps
+at one cost 40%. Reward weights alone do not imply equal contributions:
 the swing-cap cost sums over corners. The fixed part makes exact zero matter even near the boundary.
 The linear part makes small remaining capacity more expensive than the former
 squared-cap cost. The nonzero part provides an additional reward improvement
@@ -836,12 +841,12 @@ New training is needed to assess its effect on learned motion.
 These three weights are balanced so lowering any one cap during **full
 whole-foot reference swing** improves their combined immediate reward, holding
 geometry and the previous action fixed. The capacity-cost slope is
-`0.25 * 0.75 = 0.1875`; the largest opposing consistency and cap-change slopes
+`0.10 * 0.75 = 0.075`; the largest opposing consistency and cap-change slopes
 sum to `0.02 * 1.5 + 0.10 * 2/8 = 0.055`. Reaching exact zero additionally
-saves 6.25% of frame progress. This property does not assert monotonic total
+saves 2.5% of frame progress. This property does not assert monotonic total
 return: changing actions can change balance, physical forces and later tracking.
 The 1–5 mm transition has weaker unloading pressure. Current weights are
-measured force -0.5, sole position and velocity -0.25 each, and COM -0.25;
+measured force -0.5, sole position -0.4, grounded XY velocity -0.1, and COM -0.25;
 controller PD defaults to fixed Kp 225 and Kd 30. Use the same training command without old reward overrides;
 a new process loads these defaults.
 
@@ -871,10 +876,10 @@ H(r) = 0.5*r^2 if r <= 1, otherwise r - 0.5
 L_sole = mean_i(H(||p_i - p_ref_i|| / 0.05))
 ```
 
-Its weight is **-0.25**. Each corner has a 5 cm transition;
+Its weight is **-0.4**. Each corner has a 5 cm transition;
 larger errors retain a linear cost. A 5 cm error at all four corners of one foot,
-with the other foot correct, costs 6.25% of frame progress credit. At 20 cm, that
-one-foot error costs 43.75%. Logged position
+with the other foot correct, costs 10% of frame progress credit. At 20 cm, that
+one-foot error costs 70%. Logged position
 RMS and summed squared errors keep their existing meaning.
 
 The COM cost tracks world-space position, linear velocity and equivalent locked
@@ -912,27 +917,30 @@ do not select a different loss. CPU tests cover both reward terms, configured
 weights, and the unbounded cost beyond the transition; improved trained
 behavior still requires a new training run.
 
-`sole_point_velocity` tracks all eight corners' world XYZ velocities, with
-weight **-0.25** and Huber transition **v0 = 0.2 m/s**:
+`grounded_corner_velocity` tracks reference-grounded sole corners' world XY
+velocities, with weight **-0.1** and error scale **v0 = 0.2 m/s**:
 
 ```text
 corner_velocity = foot_link_linear_velocity + cross(foot_angular_velocity, rotated_corner_offset)
-L_velocity = mean_i(H(||v_i_xyz - v_ref_i_xyz|| / v0))
+contact_weight_i = 1 - swing_weight_i
+corner_cost_i = min(||v_i_xy - v_ref_i_xy||^2 / v0^2, 1)
+L_velocity = sum_i(contact_weight_i * corner_cost_i) / max(sum_i(contact_weight_i), 1)
 ```
 
-The reference supplies the velocity target directly. Every corner contributes
-equally during stance and swing, including vertical motion and foot rotation.
-Intentional reference sliding remains valid. There is no contact, clearance,
-or cap gate, and large errors retain a linear cost rather than saturating.
-Unlike COM-relative point positions, velocities use world axes and world
-linear velocities, matching the reference velocity observations. Adjust
-`env.rewards.sole_point_velocity.params.velocity_error_scale` and
-`env.rewards.sole_point_velocity.weight`. W&B logs
-`Tracking/sole_point_velocity_rmse_m_s`,
-`Tracking/sole_point_velocity_huber_linear_percent`, and
-`Reward/sole_point_velocity_points_per_step`.
-The former grounded XY velocity class remains available for archived
-configurations but is absent from the current reward configuration.
+The reference supplies the velocity target directly, so intended sliding and
+foot rotation remain valid. Each corner has full contact weight at or below
+1 mm reference clearance, fading smoothly to zero at 5 mm after removing export
+floor padding. Reference swing and vertical velocity are exempt. Actual contact
+forces, actual clearance and policy caps never gate this cost. The normalized
+cost is bounded by one, so its penalty is at most 10% of alive reward per step.
+Velocities use world axes and world linear velocities. Adjust
+`env.rewards.grounded_corner_velocity.params.velocity_error_scale` and
+`env.rewards.grounded_corner_velocity.weight`. W&B logs
+`Tracking/grounded_corner_tangential_velocity_rmse_m_s`,
+`Tracking/grounded_corner_velocity_clipped_percent`, and
+`Reward/grounded_corner_velocity_points_per_step`.
+The all-phase XYZ Huber class remains available for archived configurations but
+is absent from the current defaults; remove old `sole_point_velocity` overrides.
 
 All running costs use the shared `step_dt * force_reward_rate` scale, independent
 of clip length. Percentage diagnostics remain normalized for reporting only.

@@ -261,8 +261,10 @@ not reverse the earlier result for the loaded, upright sliding fixture.
 The reward formulas and observation sizes below describe the archived
 `t1_wbc_force` implementation. Current `Tracking-WBC-FORCE-T1-v0` and FORCE2
 tasks use `t1_wbc_force2`: all running terms share a fixed **2.5 points/s** scale
-(**0.05 per step at 50 Hz**) instead of `100 / clip_frame_count`. Failure remains
-a fixed **-5** event cost; completion percentages remain reporting metrics.
+(**0.05 per step at 50 Hz**) instead of `100 / clip_frame_count`. Failure costs
+**5% of the full selected clip's potential alive reward**, independent of sampled
+start phase; completion percentages remain reporting metrics. Current grounded
+XY velocity, swing-cap and sole-position weights are **-0.1, -0.1 and -0.4**.
 See the [current FORCE reward configuration](../README.md) for the active terms.
 
 The actor receives **590 values** in two blocks:

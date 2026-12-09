@@ -2,7 +2,7 @@
 
 RewardManager multiplies terms by step_dt. Every running term shares
 env.cfg.force_reward_rate; clip percentages remain reporting metrics only.
-Failure termination instead uses a fixed event cost, independent of timestep.
+Failure termination costs a fraction of the full selected clip's alive budget.
 """
 import math
 
@@ -105,15 +105,20 @@ class _FixedRateTerm(ManagerTermBase):
             raise ValueError('force_reward_rate must be finite and positive')
 
 
-class FailureTerminationPenalty(ManagerTermBase):
+class FailureTerminationPenalty(_FixedRateTerm):
     """Charge once on the failure step; pure timeouts/clip completion are free.
 
-    Cancel RewardManager's timestep multiplier so weight is points per failure.
-    A failure coinciding with a clip boundary still incurs the penalty.
+    The weight is a fraction of the full clip's potential alive reward, not
+    points per failure. With weight -0.05, RewardManager's step_dt multiplier
+    produces -0.05 * clip_frames * step_dt * force_reward_rate. Using the
+    selected clip's full length avoids changing this cost with sampled phase,
+    elapsed attempt time, or other clips in the library. A failure coinciding
+    with a clip boundary still incurs the penalty.
     """
 
     def __call__(self, env):
-        value = env.termination_manager.terminated.float()/env.step_dt
+        _, lengths = _clip_bounds(self.command)
+        value = env.termination_manager.terminated.float()*lengths*self.scale
         _metrics(env).mean('Reward/failure_termination_points_per_step', value*env.step_dt*self.cfg.weight)
         return value
 
@@ -603,7 +608,7 @@ class SolePointTrackingPenalty(_PositionTrackingPenalty):
 
 
 class SolePointVelocityPenalty(_FixedRateTerm):
-    """Track all eight sole corners' world XYZ velocities in every motion phase.
+    """Archived all-phase world XYZ velocity cost; absent from active defaults.
 
     Include linear velocity and omega cross each rotated corner offset on both
     robots. Average per-corner Huber errors, with no clearance/contact/cap gate.
@@ -643,7 +648,7 @@ class SolePointVelocityPenalty(_FixedRateTerm):
 
 
 class GroundedCornerVelocityPenalty(_FixedRateTerm):
-    """Legacy grounded XY velocity term, retained for archived configurations.
+    """Bounded reference-grounded XY velocity tracking, including sliding.
 
     The flat ground is stationary, so world XY velocities are ground-relative.
     Reference clearance supplies the same 1-s weight as the false-zero term.
