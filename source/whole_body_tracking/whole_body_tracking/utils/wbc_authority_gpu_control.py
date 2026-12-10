@@ -51,8 +51,8 @@ class WBCAuthorityGPUQP(WBCACCGPUQP):
         scale = tensor((*self.cfg.contact_authority_weights, 0., 0., 0.))
         return torch.zeros_like(frame['bias']), weights*scale*support[:, None]
 
-    def solve(self, state, reference, actions, masks, limits, external=None):
-        result = super().solve(state, reference, actions, masks, limits, external)
+    def solve(self, state, reference, actions, masks, limits, external=None, **kwargs):
+        result = super().solve(state, reference, actions, masks, limits, external, **kwargs)
         c = decode_authority_actions(actions)
         result['contact_authority'] = c
         _, weights = self.decode_policy(actions)

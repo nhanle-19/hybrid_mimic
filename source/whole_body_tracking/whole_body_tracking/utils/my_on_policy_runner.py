@@ -35,6 +35,7 @@ class MotionOnPolicyRunner(OnPolicyRunner):
     ):
         super().__init__(env, train_cfg, log_dir, device)
         self.registry_name = registry_name
+        self._force_sampling_iteration = self.current_learning_iteration
         if self.is_distributed:
             if self.training_type != 'rl' or self.alg.rnd is not None:
                 raise ValueError('Distributed MotionOnPolicyRunner currently supports PPO without RND')
@@ -57,6 +58,23 @@ class MotionOnPolicyRunner(OnPolicyRunner):
             self._local_update = self.alg.update
             self.alg.update = self._distributed_update
             self._distributed_force_values = {}
+        else:
+            self._local_update = self.alg.update
+            self.alg.update = self._single_update
+
+    def _update_force_sampling(self):
+        command = self.env.unwrapped.command_manager.get_term('motion')
+        if hasattr(command, 'set_sampling_iteration'):
+            command.log_force_sampling()
+            # Base runner updates current_learning_iteration after alg.update;
+            # keep the completed-update count explicitly to avoid a late switch.
+            self._force_sampling_iteration += 1
+            command.set_sampling_iteration(self._force_sampling_iteration)
+
+    def _single_update(self):
+        losses = self._local_update()
+        self._update_force_sampling()
+        return losses
 
     def _distributed_compute_returns(self, last_critic_obs):
         self._local_compute_returns(last_critic_obs)
@@ -72,6 +90,7 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         packed = torch.tensor([losses[n] for n in names], device=self.device)
         dist.all_reduce(packed)
         losses = dict(zip(names, (packed / self.gpu_world_size).tolist()))
+        self._update_force_sampling()
         metrics = getattr(self.env.unwrapped, '_wbc_force_metrics', None)
         self._distributed_force_values = (
             metrics.drain(distributed=True, device=self.device) if metrics is not None else {})
@@ -97,6 +116,14 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         return losses
 
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
+        command = self.env.unwrapped.command_manager.get_term('motion')
+        if hasattr(command, 'set_sampling_iteration'):
+            changed = command.set_sampling_iteration(self._force_sampling_iteration)
+            if changed:
+                # The vector wrapper resets before loading a checkpoint. On a
+                # resumed length-weighted run, resample those initial episodes
+                # before collecting any training data.
+                self.env.reset()
         super().learn(num_learning_iterations, init_at_random_ep_len)
         if self.is_distributed:
             state = state_fingerprint({'policy': self.alg.policy, 'actor_normalizer': self.obs_normalizer,
@@ -150,6 +177,16 @@ class MotionOnPolicyRunner(OnPolicyRunner):
             return 'n/a' if value is None else f'{value:.{digits}f}{suffix}'
 
         fraction = getattr(self.env.unwrapped, '_wbc_force_success_fraction', None)
+        if 'WBCForce/Physical/contact_cost' in values:
+            print('  FORCE2 physical costs: contact '+number('Physical/contact_cost', digits=3)
+                  +', movement '+number('Physical/movement_cost', digits=3)
+                  +', balance '+number('Physical/balance_cost', digits=3)
+                  +', load '+number('Physical/load_cost', digits=3))
+            print('  Physical lift L/R: '+number('Physical/left_swing_lift_percent', '%')+' / '
+                  +number('Physical/right_swing_lift_percent', '%')+'; full-motion completion '
+                  +number('Physical/full_motion_completion_percent', '%')+' ('
+                  +number('Physical/full_motion_attempts', digits=0)+' attempts)')
+            return
         if fraction is not None:
             print('  FORCE: full-motion completion '+number('FullMotion/completion_percent', '%')
                   +' ('+number('FullMotion/episode_count', digits=0)+' episodes), success '
@@ -182,9 +219,28 @@ class MotionOnPolicyRunner(OnPolicyRunner):
                   +'; requested/capacity: '+number('Support/requested_force_N', ' N')+' / '
                   +number('Support/reference_capacity_N', ' N')
                   +'; mean deficit: '+number('Support/deficit_N', ' N'))
+        if 'WBCForce/Sampling/clip_probability_min_percent' in values:
+            mode = ('length-proportional' if values.get('WBCForce/Sampling/length_weighted', 0.) >= .5
+                    else 'equal-probability')
+            print('  Sampling: '+mode+' clips; clip probability min/max '
+                  +number('Sampling/clip_probability_min_percent', '%')
+                  +' / '+number('Sampling/clip_probability_max_percent', '%'))
+
+    def load(self, path: str, load_optimizer: bool = True):
+        infos = super().load(path, load_optimizer=load_optimizer)
+        # Legacy checkpoints store the last completed zero-based iteration.
+        # New checkpoints persist this count explicitly, including resumes.
+        self._force_sampling_iteration = (infos.get('force_sampling_next_iteration', self.current_learning_iteration+1)
+                                          if isinstance(infos, dict) else self.current_learning_iteration+1)
+        return infos
 
     def save(self, path: str, infos=None):
         """Save the model and training information."""
+        command = self.env.unwrapped.command_manager.get_term('motion')
+        if hasattr(command, 'set_sampling_iteration'):
+            if infos is not None and not isinstance(infos, dict):
+                raise TypeError('Motion runner checkpoint infos must be a dictionary')
+            infos = dict(infos or {}, force_sampling_next_iteration=self._force_sampling_iteration)
         super().save(path, infos)
         if self.logger_type in ["wandb"]:
             policy_path = path.split("model")[0]

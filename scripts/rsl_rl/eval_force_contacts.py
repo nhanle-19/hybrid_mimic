@@ -15,6 +15,7 @@ from isaaclab.app import AppLauncher
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--task', choices=('Tracking-WBC-FORCE-T1-v0', 'Tracking-WBC-FORCE-LEGACY-T1-v0',
                                       'Tracking-WBC-FORCE2-T1-v0',
+                                      'Tracking-WBC-FORCE2-T1-v1',
                                       'Tracking-WBC-FORCE2-DR-T1-v0'),
                     default='Tracking-WBC-FORCE-T1-v0')
 parser.add_argument('--checkpoint', required=True, type=Path)
@@ -34,6 +35,8 @@ parser.add_argument('--relative_com_position_gain', type=float,
                     help='Override production COM feedback relative to the slower reference foot (0 disables).')
 parser.add_argument('--pelvis_weight', type=float,
                     help='Evaluation-only pelvis-orientation objective weight; 0 removes the task.')
+parser.add_argument('--torque_smoothing_weight', type=float,
+                    help='QP total-joint-torque change cost weight per update; 0 disables.')
 parser.add_argument('--momentum_rate_feedforward', type=float, default=0.,
                     help='Evaluation-only scale for clip-local reference momentum-rate feedforward (0 disables, 1 is full).')
 parser.add_argument('--momentum_tilt_gain', type=float, default=0.,
@@ -63,9 +66,10 @@ if any(not math.isfinite(value) or value <= 0 for value in controller_overrides.
 feedback_overrides = {key: value for key, value in (
     ('com_position_gain', args.com_position_gain),
     ('relative_com_position_gain', args.relative_com_position_gain),
-    ('pelvis_weight', args.pelvis_weight)) if value is not None}
+    ('pelvis_weight', args.pelvis_weight),
+    ('torque_smoothing_weight', args.torque_smoothing_weight)) if value is not None}
 if any(not math.isfinite(value) or value < 0 for value in feedback_overrides.values()):
-    parser.error('COM-position gain and pelvis weight must be finite and nonnegative')
+    parser.error('COM-position gains, pelvis and torque-smoothing weights must be finite and nonnegative')
 controller_overrides.update(feedback_overrides)
 if not math.isfinite(args.momentum_rate_feedforward) or args.momentum_rate_feedforward < 0:
     parser.error('Momentum-rate feedforward scale must be finite and nonnegative')
@@ -328,6 +332,9 @@ def configure_checkpoint_feedback(controller, saved_controller):
     Normalize only controllers declaring that field, preserving legacy schemas.
     """
     names = ['com_position_gain', 'pelvis_weight']
+    if hasattr(controller, 'torque_smoothing_weight') or 'torque_smoothing_weight' in saved_controller:
+        saved_controller.setdefault('torque_smoothing_weight', 0.)
+        names.append('torque_smoothing_weight')
     if hasattr(controller, 'relative_com_position_gain') or 'relative_com_position_gain' in saved_controller:
         saved_controller.setdefault('relative_com_position_gain', 0.)
         names.append('relative_com_position_gain')
@@ -336,6 +343,14 @@ def configure_checkpoint_feedback(controller, saved_controller):
         if not math.isfinite(value) or value < 0:
             raise ValueError(f'Invalid training controller setting: {name}={value}')
         setattr(controller, name, value)
+
+
+def configure_checkpoint_height_termination(cfg, saved):
+    """Keep archived evaluations comparable when the training default changes."""
+    threshold = float(saved['terminations']['anchor_pos']['params']['threshold'])
+    if not math.isfinite(threshold) or threshold <= 0:
+        raise ValueError('Saved torso-height termination threshold must be finite and positive')
+    cfg.terminations.anchor_pos.params['threshold'] = threshold
 
 
 def main():
@@ -357,6 +372,7 @@ def main():
             args.manual_labels, args.motion_file, frame_count, fps, action_dim=8)
     # Refuse silent controller/network drift from the downloaded training run.
     saved = yaml.load((checkpoint.parent/'params/env.yaml').read_text(), Loader=yaml.BaseLoader)
+    configure_checkpoint_height_termination(cfg, saved)
     configure_checkpoint_observations(cfg, saved)
     # Archived eight-output FORCE2 runs predate gain control. Restore their
     # interface explicitly; modern runs may also configure a different range.
@@ -546,7 +562,8 @@ def main():
             contact_policy=('Unmodified learned caps, no geometry gate or manual schedule' if args.manual_labels is None
                             else 'Archived manual raw caps with current controller gains and force maxima; no learned policy or geometry gate'),
             measurement='Pre-policy-step kinematics; diagnostic wrench at first physics substep after each QP solve; post forces at last policy substep. Reset samples excluded.',
-            simulation_device=base.device, torso_guards=True, reference_wrap=False)
+            simulation_device=base.device, torso_guards=True, reference_wrap=False,
+            height_termination_threshold_m=cfg.terminations.anchor_pos.params['threshold'])
         if term.records:
             term.save_diagnostics(output, completed=completed, failure_reason=reason)
             with np.load(output, allow_pickle=False) as archive:

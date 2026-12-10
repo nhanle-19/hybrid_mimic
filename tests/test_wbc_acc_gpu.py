@@ -262,6 +262,7 @@ def test_gpu_action_reset_and_ground_contacts(action_modules):
     term.requested_support_force = torch.ones(2, dtype=torch.float64)
     term._raw = torch.ones((2, 14))
     term._torques = torch.ones((2, 23))
+    term._torque_history_valid = torch.ones(2, dtype=torch.bool)
     term._qp_update_pending = False
     term.pending = [{'sample': 0}, {'sample': 1}]
     term.last_prediction = None
@@ -269,6 +270,7 @@ def test_gpu_action_reset_and_ground_contacts(action_modules):
     assert term.contact_override.device.type == 'cpu'
     term.reset(torch.tensor([1]))
     assert term.qp_failed.tolist() == [True, False]
+    assert term._torque_history_valid.tolist() == [True, False]
     assert term._torques[0].all() and not term._torques[1].any()
     assert term._qp_update_pending
     assert term.estimated_contacts[0].all() and not term.estimated_contacts[1].any()
@@ -284,8 +286,10 @@ def test_gpu_action_reset_and_ground_contacts(action_modules):
         term._gpu_ground_forces()
 
 
-def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg):
+@pytest.mark.parametrize('smoothing_weight', [0., .01])
+def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, smoothing_weight):
     from wbc_acc_contact_policy import available_vertices
+    cfg.torque_smoothing_weight = smoothing_weight
     _, gpu = action_modules
     term = object.__new__(gpu.WBCACCGPUAction)
     term.cfg = SimpleNamespace(record_diagnostics=False, controller=cfg)
@@ -299,6 +303,7 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg):
     term.validated = True
     term._raw = support_actions()
     term._torques = torch.zeros((1, 23))
+    term._torque_history_valid = torch.zeros(1, dtype=torch.bool)
     term.requested_support_force = torch.zeros(1, dtype=torch.float64)
     term._gpu_ground_forces = lambda: torch.zeros((1, 2, 3))
     term._actual_wrenches = lambda: torch.zeros((1, 2, 6))
@@ -338,10 +343,16 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg):
     result['failed'].zero_()
     result['torque'].zero_()
     calls = []
-    def solve(*args):
+    def solve(*args, **kwargs):
+        if smoothing_weight:
+            if calls:
+                assert not kwargs['torque_history_valid'].any()
+            else:
+                assert kwargs['torque_history_valid'].all()
+                torch.testing.assert_close(kwargs['previous_torque'], applied[-1].double())
         calls.append(True)
         return result
-    term.solver = SimpleNamespace(solve=solve)
+    term.solver = SimpleNamespace(solve=solve, torque_smoothing_weight=smoothing_weight)
     term.process_actions(term._raw.clone())
     term.apply_actions()
     assert len(calls) == 1

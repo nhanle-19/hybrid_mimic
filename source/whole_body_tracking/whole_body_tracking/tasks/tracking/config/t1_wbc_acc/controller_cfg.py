@@ -6,6 +6,9 @@ class T1WBCACCControllerCfg:
     momentum_weights: tuple = (1., 1., 1., 10., 10., 10.)
     force_weight: float = 1e-5
     acceleration_weight: float = 1e-5
+    # GPU QP: w/2 * sum_j (total_torque_j - previous_command_j)^2; torque in N m.
+    # Per QP update (no dt normalization); zero preserves archived behavior.
+    torque_smoothing_weight: float = 0.
     com_position_gain: float = 40.
     linear_momentum_gain: float = 10.
     angular_momentum_gain: float = 15.

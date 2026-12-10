@@ -1,8 +1,10 @@
-"""Sample clips equally, adapt phases within each clip, and preserve boundaries."""
+"""Warm up with equal clips, then favor long clips; preserve phase sampling."""
 import math
 import os
 import torch
 from ..t1_wbc_acc.motion import WBCACCTrainingMotion
+from whole_body_tracking.utils.force_sampling import ForceSamplingCfg, clip_sampling_probabilities
+from whole_body_tracking.utils.wbc_force_learning import ForceMetrics
 
 
 class WBCForceTrainingMotion(WBCACCTrainingMotion):
@@ -29,8 +31,23 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
             self.bin_count = offset
             self.bin_failed_count = torch.zeros(offset, device=self.device)
             self._current_bin_failed = torch.zeros_like(self.bin_failed_count)
-            if os.environ.get('RANK', '0') == '0':
-                print(f'[INFO] Equal-probability motion sampling: {self.motion.num_clips} clips', flush=True)
+        self.sampling_cfg = getattr(env.cfg, 'force_sampling', ForceSamplingCfg(enabled=False))
+        self.sampling_iteration = 0
+        self.length_weighted = None
+        self.set_sampling_iteration(0)
+
+    def set_sampling_iteration(self, iteration):
+        probabilities, weighted = clip_sampling_probabilities(self.motion.clip_lengths, iteration, self.sampling_cfg)
+        changed = self.length_weighted is not None and weighted != self.length_weighted
+        if (self.length_weighted is None or changed) and os.environ.get('RANK', '0') == '0':
+            mode = 'length-proportional' if weighted else 'equal-probability'
+            print(f'[INFO] Motion sampling: {mode}, iteration {iteration}, '
+                  f'{self.motion.num_clips} clips; length weighting after '
+                  f'{self.sampling_cfg.length_weighted_after_iterations} iterations '
+                  f'(enabled={self.sampling_cfg.enabled})', flush=True)
+        self.sampling_iteration = iteration
+        self.clip_probabilities, self.length_weighted = probabilities, weighted
+        return changed
 
     def _adaptive_sampling(self, env_ids):
         if self.motion.num_clips == 1:
@@ -42,12 +59,12 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         bins = self.frame_bins[self.time_steps[env_ids]][failed]
         self._current_bin_failed += torch.bincount(bins, minlength=self.bin_count)
         pieces = []
-        for start, end in self.clip_bin_slices:
+        for clip, (start, end) in enumerate(self.clip_bin_slices):
             weights = self.bin_failed_count[start:end]+self.cfg.adaptive_uniform_ratio/(end-start)
             weights = torch.nn.functional.pad(weights[None, None],
                 (0, self.cfg.adaptive_kernel_size-1), mode='replicate')
             weights = torch.nn.functional.conv1d(weights, self.kernel[None, None]).flatten()
-            pieces.append(weights/weights.sum()/self.motion.num_clips)
+            pieces.append(weights/weights.sum()*self.clip_probabilities[clip])
         probabilities = torch.cat(pieces)
         sampled = torch.multinomial(probabilities, len(env_ids), replacement=True)
         clips = self.bin_clips[sampled]
@@ -57,13 +74,26 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         frames = torch.where(torch.rand(len(env_ids), device=self.device) < probability, 0, frames)
         self.time_steps[env_ids] = starts+frames
         probabilities *= 1.-probability
-        for start, _ in self.clip_bin_slices:
-            probabilities[start] += probability/self.motion.num_clips
+        for clip, (start, _) in enumerate(self.clip_bin_slices):
+            probabilities[start] += probability*self.clip_probabilities[clip]
         entropy = -(probabilities*(probabilities+1e-12).log()).sum()/math.log(self.bin_count)
         maximum, index = probabilities.max(0)
         self.metrics['sampling_entropy'][:] = entropy
         self.metrics['sampling_top1_prob'][:] = maximum
         self.metrics['sampling_top1_bin'][:] = index.float()/self.bin_count
+
+    def log_force_sampling(self):
+        """Log the schedule used for this rollout on every training rank."""
+        if not hasattr(self._env, '_wbc_force_metrics'):
+            self._env._wbc_force_metrics = ForceMetrics()
+        metrics = self._env._wbc_force_metrics
+        for name, value in (('iteration', self.sampling_iteration),
+                            ('length_weighted', int(self.length_weighted))):
+            metrics.mean('Sampling/'+name, torch.tensor(value, device=self.device))
+        metrics.mean('Sampling/clip_probability_min_percent', 100*self.clip_probabilities.min())
+        metrics.mean('Sampling/clip_probability_max_percent', 100*self.clip_probabilities.max())
+        for clip, name in enumerate(self.motion.clip_names):
+            metrics.mean(f'Sampling/Motion/{name}/probability_percent', 100*self.clip_probabilities[clip])
 
     def _update_command(self):
         # ManagerBasedRLEnv resets done environments before command.compute().

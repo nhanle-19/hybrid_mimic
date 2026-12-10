@@ -674,6 +674,7 @@ def test_force2_long_clip_reaches_its_boundary_without_fixed_timeout(rewards):
     tree = ast.parse((SOURCE/'tasks/tracking/config/t1_wbc_force2/flat_env_cfg.py').read_text())
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'T1WBCForceEnvCfg')
     guards = {name: object() for name in ('anchor_pos', 'anchor_ori', 'qp_infeasible')}
+    guards['anchor_pos'] = NS(params={'command_name': 'motion', 'threshold': .25})
 
     class BaseConfig:
         def __post_init__(self):
@@ -683,11 +684,13 @@ def test_force2_long_clip_reaches_its_boundary_without_fixed_timeout(rewards):
 
     namespace = dict(T1WBCACCEnvCfg=BaseConfig, configclass=lambda cls: cls,
                      configure_wbc_force=lambda cfg: None, WBCForceTrainingMotion=object(),
+                     ForceSamplingCfg=NS,
                      TerminationTermCfg=NS, reference_motion_complete=rewards.reference_motion_complete)
     exec(compile(ast.Module(body=[cls], type_ignores=[]), '<force2_episode_cfg>', 'exec'), namespace)
     config = namespace['T1WBCForceEnvCfg']()
     config.__post_init__()
     assert config.terminations.time_out is None
+    assert config.terminations.anchor_pos.params == {'command_name': 'motion', 'threshold': .20}
     assert all(getattr(config.terminations, name) is guard for name, guard in guards.items())
     # Mixed clips use their own boundaries, including a 13.22-second clip.
     # Its final frame must remain reachable beyond the inherited 500-step limit.

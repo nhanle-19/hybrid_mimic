@@ -36,6 +36,7 @@ class WBCACCGPUAction(WBCACCAction):
         self.pin_to_sim = [self._asset.joint_names.index(n) for n in self.dynamics.joint_names]
         self._raw = torch.zeros((env.num_envs, self.action_dim), device=env.device)
         self._torques = torch.zeros((env.num_envs, 23), device=env.device)
+        self._torque_history_valid = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
         self.limits = self._asset.data.joint_effort_limits[:, self.pin_to_sim].double()
         if bool((self._asset.data.joint_stiffness != 0).any() | (self._asset.data.joint_damping != 0).any()):
             raise ValueError('WBCACC total torque bounds require zero actuator PD gains')
@@ -220,8 +221,14 @@ class WBCACCGPUAction(WBCACCAction):
         if ground is not None:
             self.estimated_contacts[:] = ground[..., 2] > 1.
         masks = self._contact_masks(state)
+        smoothing = {}
+        if self.solver.torque_smoothing_weight:
+            # _torques stores the complete command actually sent to the asset,
+            # including bounded fallback, in simulator joint order.
+            smoothing = dict(previous_torque=self._torques[:, self.pin_to_sim].double(),
+                             torque_history_valid=self._torque_history_valid.clone())
         result = self.solver.solve(state, ref, self._raw.double(), masks, self.limits,
-                                    self.external if self.has_external else None)
+                                    self.external if self.has_external else None, **smoothing)
         requested = result['desired_rate'][:, 2]-state['mass']*state['gravity'][2]
         if self.has_external:
             requested = requested-self.external[..., 2].sum(-1)
@@ -234,10 +241,16 @@ class WBCACCGPUAction(WBCACCAction):
         # are the complete applied torque commands, bounded including fallback.
         torque = torch.where(self.qp_failed[:, None], fallback, result['torque'])
         self._torques[:, self.pin_to_sim] = torque.to(self._torques.dtype)
+        self._torque_history_valid[:] = True
         tracking_error = (state['q'][:, 7:]-ref['q'][:, 7:]).square().mean(-1).sqrt()
         saturation = (torque.abs() >= .99*self.limits).double().mean(-1)
         logs = self._env.extras.setdefault('log', {})
         logs[f'{self.log_prefix}/solver_failure_fraction'] = failed.float().mean()
+        if smoothing:
+            delta = torque-smoothing['previous_torque']
+            valid = smoothing['torque_history_valid']
+            logs[f'{self.log_prefix}/torque_change_rms'] = (
+                (delta.square().mean(-1)*valid).sum()/valid.sum().clamp_min(1)).sqrt()
         if 'contact_authority' in result:
             authority = result['contact_authority']
             logs[f'{self.log_prefix}/authority_near_boundary_fraction'] = ((authority < .01) | (authority > .99)).float().mean()
@@ -269,6 +282,9 @@ class WBCACCGPUAction(WBCACCAction):
                 reference_foot_position_w=torch.stack([ref['frames'][f]['position'] for f in FEET], 1),
                 foot_rotation_w=torch.stack([state['frames'][f]['rotation'] for f in FEET], 1),
                 reference_foot_rotation_w=torch.stack([ref['frames'][f]['rotation'] for f in FEET], 1))
+            if smoothing:
+                self.last_prediction.update(previous_commanded_torque=smoothing['previous_torque'],
+                                            torque_history_valid=smoothing['torque_history_valid'])
             for key in ('contact_weights', 'contact_authority', 'wrench_limits', 'posture_gains',
                         'desired_rate', 'rate',
                         'solver_converged', 'solver_optimality_residual', 'solver_complementarity'):
@@ -309,6 +325,7 @@ class WBCACCGPUAction(WBCACCAction):
         self.external[ids] = 0
         self._raw[ids] = 0
         self._torques[ids] = 0
+        self._torque_history_valid[ids] = False
         self.requested_support_force[ids] = 0
         self._qp_update_pending = True
         self.qp_failed[ids] = False

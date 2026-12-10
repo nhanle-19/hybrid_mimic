@@ -200,6 +200,11 @@ def attach_onnx_metadata(env: ManagerBasedRLEnv, run_path: str, path: str, filen
             metadata.update(reference_metadata)
             metadata['actor_reference_body_names'] = list(robot_data.body_names)
         momentum_term = getattr(env.observation_manager.cfg.policy, 'reference_momentum', None)
+        clearance_term = getattr(env.observation_manager.cfg.policy, 'reference_clearance', None)
+        if clearance_term is not None:
+            metadata.update(clearance_term.func.export_metadata)
+            metadata['actor_reference_clearance_frame_offsets'] = list(clearance_term.params['offsets'])
+            metadata['actor_reference_clearance_scale'] = clearance_term.scale
         if momentum_term is not None:
             metadata.update(momentum_term.func.export_metadata)
             metadata['actor_reference_momentum_frame_offsets'] = list(momentum_term.params['offsets'])

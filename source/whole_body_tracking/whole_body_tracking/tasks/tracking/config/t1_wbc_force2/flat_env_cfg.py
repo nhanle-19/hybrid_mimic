@@ -7,6 +7,7 @@ from ..t1_wbc_acc.observations import actual_root_joint_state
 from .observations import reference_window, reference_momentum_window, estimated_root_joint_state
 from .wbc_force_action import WBCForceActionCfg
 from .motion import WBCForceTrainingMotion
+from whole_body_tracking.utils.force_sampling import ForceSamplingCfg
 from .reward_terms import (
     MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty, SwingContactForcePenalty,
     ForceActionChangePenalty, FootCapConsistencyPenalty, FalseZeroPenalty, SupportDeficitPenalty,
@@ -117,9 +118,14 @@ def configure_wbc_force(cfg):
 
 @configclass
 class T1WBCForceEnvCfg(T1WBCACCEnvCfg):
+    force_sampling: ForceSamplingCfg = ForceSamplingCfg()
+
     def __post_init__(self):
         super().__post_init__()
         configure_wbc_force(self)
+        # Catch torso-height loss a little earlier without tightening tilt or
+        # limb tracking. Reference-relative height still permits deep crouches.
+        self.terminations.anchor_pos.params['threshold'] = .20
         # Keep whole-motion attempts represented when the adaptive sampler
         # concentrates on short suffixes. Other tasks retain their sampler.
         self.commands.motion.start_from_beginning_probability = .2

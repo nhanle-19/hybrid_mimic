@@ -28,6 +28,7 @@ def main():
         'Tracking-WBC-FORCE-T1-v0': 'force',
         'Tracking-WBC-FORCE-LEGACY-T1-v0': 't1_wbc_force',
         'Tracking-WBC-FORCE2-T1-v0': 't1_wbc_force2',
+        'Tracking-WBC-FORCE2-T1-v1': 'force2',
         'Tracking-WBC-FORCE2-DR-T1-v0': 't1_wbc_force2_dr',
     }
     parser.add_argument('--task', choices=tuple(experiments),

@@ -3,6 +3,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import math
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -11,6 +12,30 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_archived_height_guard_survives_stricter_training_default():
+    tree = ast.parse((ROOT/'scripts/rsl_rl/eval_force_contacts.py').read_text())
+    helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == 'configure_checkpoint_height_termination')
+    namespace = {'math': math}
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), '<height_guard>', 'exec'), namespace)
+    restore = namespace[helper.name]
+    tilt_guard = object()
+    cfg = SimpleNamespace(terminations=SimpleNamespace(
+        anchor_pos=SimpleNamespace(params={'command_name': 'motion', 'threshold': .20}),
+        anchor_ori=tilt_guard))
+    saved = {'terminations': {'anchor_pos': {'params': {'threshold': '0.25'}}}}
+    restore(cfg, saved)
+    assert cfg.terminations.anchor_pos.params == {'command_name': 'motion', 'threshold': .25}
+    assert cfg.terminations.anchor_ori is tilt_guard
+    saved['terminations']['anchor_pos']['params']['threshold'] = '.20'
+    restore(cfg, saved)
+    assert cfg.terminations.anchor_pos.params['threshold'] == .20
+    for invalid in ('nan', 'inf', '0', '-.1'):
+        saved['terminations']['anchor_pos']['params']['threshold'] = invalid
+        with pytest.raises(ValueError, match='height'):
+            restore(cfg, saved)
 
 
 @pytest.mark.parametrize('updates', [1, 2, 5, 10])

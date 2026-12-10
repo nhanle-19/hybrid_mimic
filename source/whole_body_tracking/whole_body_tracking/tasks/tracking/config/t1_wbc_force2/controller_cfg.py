@@ -13,6 +13,8 @@ class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
     pelvis_weight: float = 5.
     posture_position_gain: float = 225.
     posture_velocity_gain: float = 30.
+    # Soft per-update change cost on the complete joint torque command.
+    torque_smoothing_weight: float = .02
     learned_posture_gains: bool = False
     posture_gain_relative_range: float = .5
     contact_force_max: tuple = (600., 600.)

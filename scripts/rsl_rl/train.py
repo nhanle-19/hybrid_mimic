@@ -299,7 +299,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         raise ValueError(f'--motion_dir is not supported by {args_cli.task}')
 
     if hasattr(env_cfg.actions, 'wbc_force'):
-        if hasattr(env_cfg, 'force_reward_rate'):
+        if hasattr(env_cfg, 'physical_reward'):
+            print('[FORCE2 rewards] physical contact/movement/balance/load rates; '
+                  'Huber error tails; failure is a fixed one-time cost', flush=True)
+            for name in ('contact_shape', 'ground_movement', 'balance', 'unwanted_load', 'failure'):
+                print(f'[FORCE2 rewards] {name}: weight={getattr(env_cfg.rewards, name).weight}', flush=True)
+        elif hasattr(env_cfg, 'force_reward_rate'):
             print(f'[FORCE rewards] fixed running rate={env_cfg.force_reward_rate:.8g} points/s; '
                   'independent of clip length; failure weight is a fraction of full-clip alive reward', flush=True)
         for name in ('sole_point_tracking', 'grounded_corner_velocity', 'com_tracking', 'swing_force',

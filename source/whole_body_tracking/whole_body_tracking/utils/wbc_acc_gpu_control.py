@@ -8,6 +8,7 @@ explicit point geometry with more regions, retaining fixed sizes per layout.
 Unavailable force columns are masked out of physics, with decoupled regularized
 dummy variables instead of zero-capacity barrier constraints.
 """
+import math
 import torch
 
 try:
@@ -119,6 +120,9 @@ class WBCACCGPUQP:
         self.cfg, self.friction, self.tolerance = cfg, friction, tolerance
         self.backend = backend
         self.max_iterations, self.solver_tolerance = max_iterations, solver_tolerance
+        self.torque_smoothing_weight = getattr(cfg, 'torque_smoothing_weight', 0.)
+        if not math.isfinite(self.torque_smoothing_weight) or self.torque_smoothing_weight < 0:
+            raise ValueError('torque_smoothing_weight must be finite and nonnegative')
 
     def decode_policy(self, actions):
         return decode_actions(actions, self.cfg)
@@ -140,8 +144,22 @@ class WBCACCGPUQP:
     def extra_wrench_constraints(self, state, points, rays, enabled, nv, actions):
         return None
 
-    def solve(self, state, reference, actions, masks, limits, external=None, *, contact_geometry=None):
+    def solve(self, state, reference, actions, masks, limits, external=None, *, contact_geometry=None,
+              previous_torque=None, torque_history_valid=None):
+        """Solve with optional previous total commands in model joint order.
+
+        History belongs to the caller: omit it on the first update, or mask
+        reset environments with torque_history_valid. The cost uses torque
+        differences per QP update, without dividing by the update interval.
+        """
         n, nv = state['bias'].shape
+        if self.torque_smoothing_weight and previous_torque is not None:
+            if previous_torque.shape != (n, nv-6) or not bool(torch.isfinite(previous_torque).all()):
+                raise ValueError('Previous total joint torque must be finite with shape (N,joints)')
+            if torque_history_valid is None:
+                torque_history_valid = torch.ones(n, dtype=torch.bool, device=actions.device)
+            if torque_history_valid.shape != (n,) or torque_history_valid.dtype != torch.bool:
+                raise ValueError('Torque history validity must be boolean with shape (N,)')
         activation, weights = self.decode_policy(actions)
         nc = activation.shape[1]
         if contact_geometry is None:
@@ -167,7 +185,7 @@ class WBCACCGPUQP:
         gains = self.posture_gains(actions)
         rate, tasks = reference_tasks(state, reference, actions, self.cfg, point_masks.any(-1), gains)
         result = self._solve_fixed(state, rate, tasks, limits, external, weights, activation, point_masks,
-                                   reference, actions, contact_geometry)
+                                   reference, actions, contact_geometry, previous_torque, torque_history_valid)
         result.update(desired_rate=rate, activation=activation, available=point_masks,
                       normal_force_limits=self.force_capacities(state, activation))
         if weights is not None:
@@ -177,7 +195,7 @@ class WBCACCGPUQP:
         return result
 
     def _solve_fixed(self, s, rate, tasks, limits, external, weights, activation, point_masks, ref, actions,
-                     contact_geometry=None):
+                     contact_geometry=None, previous_torque=None, torque_history_valid=None):
         n, nv = s['bias'].shape
         nc, np = point_masks.shape[1:]
         nr = nc*np*4
@@ -244,6 +262,14 @@ class WBCACCGPUQP:
         hessian = objective.transpose(-1, -2)@(wh[None, :, None]*objective)
         hessian += torch.diag(torch.cat((tensor(self.cfg.acceleration_weight).expand(nv), tensor(self.cfg.force_weight).expand(nr))))
         linear = -mv(objective.transpose(-1, -2), wh*(rate-s['Ag_bias']))
+        if self.torque_smoothing_weight and previous_torque is not None:
+            # Soft total-torque change cost: w/2 * ||B*x+b-tau_previous||^2.
+            # B includes acceleration AND contact-force decisions; b includes
+            # gravity/Coriolis and known external wrenches. All physical
+            # constraints still act on the current, unfiltered QP solution.
+            weight = self.torque_smoothing_weight*torque_history_valid.to(hessian.dtype)
+            hessian += weight[:, None, None]*(torque_map.transpose(-1, -2)@torque_map)
+            linear += weight[:, None]*mv(torque_map.transpose(-1, -2), torque_bias-previous_torque)
         eq, rhs = [torch.cat((s['Ag'], -qmap), -1)], [wg+wext-s['Ag_bias']]
         # All six body-frame motion requests are soft, including swing bodies.
         # Spatial vectors and Jacobians are world-aligned [linear, angular] at
