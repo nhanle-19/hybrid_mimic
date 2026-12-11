@@ -90,8 +90,16 @@ def contact_cost(height, intent, contact_presence, cfg):
     grounded_error = (height-cfg.contact_height).clamp_min(0.)/cfg.height_scale
     raised_error = (intent['required']-height).clamp_min(0.)/cfg.height_scale
     penetration = (-height-cfg.contact_height).clamp_min(0.)/cfg.height_scale
-    geometry = (intent['ground']*huber(grounded_error)
-                +(1.-intent['ground'])*huber(raised_error)+huber(penetration)).mean(-1)
+    patch_geometry = (intent['ground']*huber(grounded_error)
+                      +(1.-intent['ground'])*huber(raised_error)).mean(-1)
+    # During whole-foot swing, lifting other corners cannot hide a dragging
+    # toe/heel. The lowest reference corner sets the clearance-only target;
+    # neither extra kick height nor a particular airborne orientation is asked
+    # for. Existing smooth swing membership blends back to per-corner contact
+    # geometry at takeoff/landing, preserving intentional toe/heel contacts.
+    swing_error = (intent['required'].amin(-1)-height.amin(-1)).clamp_min(0.)/cfg.height_scale
+    geometry = (1.-intent['swing'])*patch_geometry+intent['swing']*huber(swing_error)
+    geometry += huber(penetration).mean(-1)
     # Confirmation is capped per physics sample BEFORE time averaging, so a
     # large single impact cannot impersonate sustained light contact.
     missing_contact = 1.-(contact_presence/cfg.contact_fraction).clamp(0., 1.)

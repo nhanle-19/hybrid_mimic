@@ -2,6 +2,7 @@
 from isaaclab.utils import configclass
 from isaaclab.managers import ObservationTermCfg
 from whole_body_tracking.utils.force2_physical_rewards import PhysicalRewardCfg
+from whole_body_tracking.utils.force_sampling import ForceSamplingCfg
 from ..t1_wbc_force2.flat_env_cfg import T1WBCForceRandomizedEnvCfg, T1WBCForceEnvEvalCfg
 from .rewards_cfg import WBCForceRewardsCfg
 from .reward_terms import reference_motion_complete
@@ -21,6 +22,7 @@ def configure_physical_rewards(cfg):
 @configclass
 class T1WBCForce2EnvCfg(T1WBCForceRandomizedEnvCfg):
     physical_reward: PhysicalRewardCfg = PhysicalRewardCfg()
+    force_sampling: ForceSamplingCfg = ForceSamplingCfg(length_weighted_after_iterations=5000)
 
     def __post_init__(self):
         super().__post_init__()

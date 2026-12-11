@@ -10,5 +10,5 @@ class WBCForceRewardsCfg:
     contact_shape = RewardTermCfg(func=ContactShapeReward, weight=3.)
     ground_movement = RewardTermCfg(func=GroundMovementReward, weight=2.)
     balance = RewardTermCfg(func=PhysicalBalanceReward, weight=1.)
-    unwanted_load = RewardTermCfg(func=UnwantedLoadPenalty, weight=-.5)
+    unwanted_load = RewardTermCfg(func=UnwantedLoadPenalty, weight=-1.)
     failure = RewardTermCfg(func=PhysicalFailurePenalty, weight=-2.)

@@ -15,6 +15,7 @@ from whole_body_tracking.utils.exporter import attach_onnx_metadata, export_moti
 from whole_body_tracking.utils.distributed_training import (
     DistributedEmpiricalNormalization, normalize_global_advantages, state_fingerprint,
 )
+from whole_body_tracking.utils.force_ppo import force_ppo_updater
 
 
 class MyOnPolicyRunner(OnPolicyRunner):
@@ -36,6 +37,9 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         super().__init__(env, train_cfg, log_dir, device)
         self.registry_name = registry_name
         self._force_sampling_iteration = self.current_learning_iteration
+        self._local_update = self.alg.update
+        if train_cfg.get('force_mean_regularization') is not None:
+            self._local_update = force_ppo_updater(self.alg, train_cfg['force_mean_regularization'])
         if self.is_distributed:
             if self.training_type != 'rl' or self.alg.rnd is not None:
                 raise ValueError('Distributed MotionOnPolicyRunner currently supports PPO without RND')
@@ -55,11 +59,9 @@ class MotionOnPolicyRunner(OnPolicyRunner):
                     setattr(self, name, normalizer)
             self._local_compute_returns = self.alg.compute_returns
             self.alg.compute_returns = self._distributed_compute_returns
-            self._local_update = self.alg.update
             self.alg.update = self._distributed_update
             self._distributed_force_values = {}
         else:
-            self._local_update = self.alg.update
             self.alg.update = self._single_update
 
     def _update_force_sampling(self):

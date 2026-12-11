@@ -17,9 +17,9 @@ exec "${FORCE_PYTHON:-python}" scripts/rsl_rl/train.py \
   --num_envs 4096 --max_iterations 7000 \
   --device cuda:0 --headless \
   --logger wandb --log_project_name hybrid_mimic \
-  --run_name force2_physical_showcase30_length_after3k \
+  --run_name force2_physical_showcase30_length_after5k \
   agent.resume=false \
   env.force_reward_rate=1.0 \
   env.force_sampling.enabled=true \
-  env.force_sampling.length_weighted_after_iterations=3000 \
+  env.force_sampling.length_weighted_after_iterations=5000 \
   "$@"

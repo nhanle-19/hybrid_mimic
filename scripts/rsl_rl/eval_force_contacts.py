@@ -25,6 +25,10 @@ parser.add_argument('--seed', type=int, default=42)
 parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none',
                     help='Share moderate sensor readings between actor and QP; physics remains nominal.')
 parser.add_argument('--manual_labels', type=Path, help='Archived annotations.npz raw caps; checkpoint supplies configuration only.')
+parser.add_argument('--reference_unload_lead_steps', type=int,
+                    help='Diagnostic only: force zero caps for reference airborne feet, with this many lead steps.')
+parser.add_argument('--reference_unload_height', type=float, default=.003,
+                    help='Diagnostic reference unloading threshold, in meters above the reference contact floor.')
 parser.add_argument('--posture_kp', type=float, help='Explicit evaluation-only posture position gain.')
 parser.add_argument('--posture_kd', type=float, help='Explicit evaluation-only posture velocity gain.')
 parser.add_argument('--linear_momentum_gain', type=float, help='Evaluation-only linear momentum error gain.')
@@ -51,6 +55,13 @@ parser.add_argument('--qp_updates_per_policy', type=int, default=1,
                     help='Evaluation-only QP solves per held policy action; must divide physics decimation.')
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
+if args.reference_unload_lead_steps is not None:
+    if args.task != 'Tracking-WBC-FORCE2-T1-v1' or args.manual_labels:
+        parser.error('Reference unloading probe requires FORCE2 v1 learned policy, without manual labels')
+    if not 0 <= args.reference_unload_lead_steps <= 10:
+        parser.error('Reference unloading lead must be between 0 and 10 policy steps')
+    if not math.isfinite(args.reference_unload_height) or args.reference_unload_height <= 0:
+        parser.error('Reference unloading height must be finite and positive')
 if args.state_noise != 'none' and 'LEGACY' in args.task:
     parser.error('Shared state noise requires FORCE/FORCE2, not archived LEGACY tasks')
 if args.qp_updates_per_policy < 1:
@@ -459,6 +470,15 @@ def main():
                 manual_actions = torch.cat((manual_actions, manual_actions.new_zeros((len(manual_actions), 2))), -1)
         with torch.inference_mode():
             term._reference_states()
+            unload_mask = None
+            if args.reference_unload_lead_steps is not None:
+                from whole_body_tracking.tasks.tracking.config.t1_wbc_force2_redesign.reward_terms import reference_geometry
+                reference_height = reference_geometry(base)['height'].amin(-1)
+                airborne = reference_height > args.reference_unload_height
+                unload_mask = airborne.clone()
+                for lead in range(1, args.reference_unload_lead_steps+1):
+                    unload_mask[:-lead] |= airborne[lead:]
+                full_reference['full_reference_unload_mask'] = array(unload_mask)
             for field in ('position', 'rotation', 'velocity'):
                 full_reference['full_reference_foot_'+field] = array(torch.stack(
                     [term.references['frames'][foot][field] for foot in FEET], 1))
@@ -482,6 +502,10 @@ def main():
                 state = term._states()
                 controller_state = term._controller_state()
                 chosen = policy(obs) if manual_actions is None else manual_actions[frame:frame+1]
+                if unload_mask is not None:
+                    chosen = chosen.clone()
+                    chosen[:, :8] = torch.where(unload_mask[frame].repeat_interleave(4)[None],
+                                               chosen.new_tensor(-3.), chosen[:, :8])
                 if not torch.isfinite(chosen).all() or not torch.isfinite(obs).all():
                     raise RuntimeError('Nonfinite policy input/output')
                 rec = dict(frame=frame, raw_action=array(chosen[0]),
@@ -555,11 +579,17 @@ def main():
             force_cap_scope=term.solver.force_cap_scope, policy_action_dim=term.action_dim,
             point_force_max_N=array(term.normal_force_max).tolist(),
             qp_contact_points_local=array(term.solver.contact_points(base.device, torch.float64)).tolist(),
-            policy_source='learned_policy' if args.manual_labels is None else 'manual_labels',
+            policy_source=('learned_policy_reference_unload_probe' if args.reference_unload_lead_steps is not None
+                           else 'learned_policy' if args.manual_labels is None else 'manual_labels'),
+            reference_unload_probe=(dict(lead_steps=args.reference_unload_lead_steps,
+                                        height_m=args.reference_unload_height)
+                                    if args.reference_unload_lead_steps is not None else None),
             manual_labels_file=str(args.manual_labels.resolve()) if args.manual_labels else None,
             manual_labels_sha256=hashlib.sha256(args.manual_labels.read_bytes()).hexdigest() if args.manual_labels else None,
             manual_labels_metadata=manual_metadata,
-            contact_policy=('Unmodified learned caps, no geometry gate or manual schedule' if args.manual_labels is None
+            contact_policy=('Diagnostic reference unloading override; remaining caps from feedback policy'
+                            if args.reference_unload_lead_steps is not None else
+                            'Unmodified learned caps, no geometry gate or manual schedule' if args.manual_labels is None
                             else 'Archived manual raw caps with current controller gains and force maxima; no learned policy or geometry gate'),
             measurement='Pre-policy-step kinematics; diagnostic wrench at first physics substep after each QP solve; post forces at last policy substep. Reset samples excluded.',
             simulation_device=base.device, torso_guards=True, reference_wrap=False,

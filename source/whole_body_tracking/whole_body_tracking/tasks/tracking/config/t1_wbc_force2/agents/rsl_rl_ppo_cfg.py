@@ -2,6 +2,7 @@ from isaaclab.utils import configclass
 import rsl_rl.modules
 from whole_body_tracking.utils.bounded_actor_critic import BoundedMeanActorCritic
 from whole_body_tracking.utils.fixed_std_actor_critic import FixedStdActorCritic
+from whole_body_tracking.utils.force_ppo import ForceMeanRegularizationCfg
 from ...t1_wbc_acc.agents.rsl_rl_ppo_cfg import T1WBCACCPPORunnerCfg
 
 
@@ -28,3 +29,4 @@ class ForcePPORunnerCfg(T1WBCForceDRPPORunnerCfg):
     """Canonical FORCE runs, separated from archived FORCE checkpoints."""
 
     experiment_name = 'force'
+    force_mean_regularization: ForceMeanRegularizationCfg = ForceMeanRegularizationCfg()

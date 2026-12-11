@@ -73,6 +73,56 @@ def test_lift_only_rewards_sufficient_clearance_not_extra_kick_height():
     assert loaded > unloaded
 
 
+def test_whole_foot_swing_cannot_get_clearance_credit_by_raising_other_corners():
+    cfg = maths.PhysicalRewardCfg()
+    target = intent([.4]*4)
+    # Flat, raised heel, and diagonal tilt all retain a corner at floor height.
+    heights = torch.tensor([[0., 0., 0., 0.], [0., 0., .04, .04],
+                            [0., .04, .04, .08], [.01, .05, .05, .09],
+                            [.02, .06, .06, .10]], dtype=torch.float64)[:, None]
+    costs = maths.contact_cost(heights, target, torch.zeros(5, 1), cfg).flatten()
+    assert costs[:3].tolist() == pytest.approx([1.5]*3)
+    assert costs[2] > costs[3] > costs[4]
+    assert costs[4].item() == pytest.approx(0.)
+
+
+def test_whole_foot_swing_uses_lowest_reference_clearance_without_orientation_imitation():
+    cfg = maths.PhysicalRewardCfg()
+    target = intent([.01, .02, .02, .03])
+    # The lowest reference corner is 10 mm high, so its 3 mm margin allows
+    # 7 mm clearance, regardless of which actual corner is lowest.
+    heights = torch.tensor([[.007]*4, [.007, .02, .02, .033],
+                            [.033, .02, .02, .007], [.006]*4], dtype=torch.float64)[:, None]
+    costs = maths.contact_cost(heights, target, torch.zeros(4, 1), cfg).flatten()
+    assert costs[:3].tolist() == pytest.approx([0.]*3, abs=1e-12)
+    assert costs[3].item() > 0.
+
+
+@pytest.mark.parametrize('reference', [[0., 0., .04, .04], [.04, .04, 0., 0.]])
+def test_intentional_toe_or_heel_contact_keeps_per_corner_clearance(reference):
+    cfg = maths.PhysicalRewardCfg()
+    target = intent(reference)
+    correct = torch.tensor(reference, dtype=torch.float64).clamp_max(.02).reshape(1, 1, 4)
+    flat = torch.zeros_like(correct)
+    inverted = correct.flip(-1)
+    heights = torch.cat([correct, flat, inverted])
+    costs = maths.contact_cost(heights, target, torch.ones(3, 1), cfg).flatten()
+    assert costs[0].item() == pytest.approx(0.)
+    assert costs[2] > costs[1] > costs[0]
+
+
+@pytest.mark.parametrize('boundary', [.003, .010])
+def test_clearance_stays_continuous_at_contact_and_swing_boundaries(boundary):
+    cfg = maths.PhysicalRewardCfg()
+    reference = torch.tensor([boundary-1e-8, boundary, boundary+1e-8], dtype=torch.float64)
+    reference = reference[:, None, None].expand(3, 1, 4)
+    target = maths.reference_intent(reference, torch.zeros(3, 1, 4, 3), cfg)
+    heights = torch.tensor([[[0., 0., .04, .04]]], dtype=torch.float64).expand(3, 1, 4)
+    costs = maths.contact_cost(heights, target, torch.ones(3, 1), cfg).flatten()
+    assert torch.isfinite(costs).all()
+    assert (costs.diff().abs() < 1e-5).all()
+
+
 def test_contact_hover_and_penetration_remain_distinguishable_far_outside_band():
     cfg = maths.PhysicalRewardCfg()
     target = intent([0.]*4)
