@@ -593,6 +593,35 @@ without measured robot state or randomized simulator inertials. All existing
 position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
 
+`Tracking-WBC-FORCE2-T1-v1` additionally keeps its 40 reference corner-clearance
+values and appends five signed **left-minus-right lowest-sole-corner height
+differences**, at offsets `(0, 1, 3, 5, 10)`, to both actor and critic. Positive
+means the left foot is higher; negative means the right is higher. Each value
+is in meters with observation scale `10`, matching the clearance block.
+The difference uses reference foot poses and stored sole vertices only: the
+shared COM and vertical translation cancel, so it needs no floor measurement
+or measured foot height. It is a continuous relative-height cue, with no lift
+threshold. The v1 points actor now has **621 inputs** (previously 616); its full
+reference variant has **665** (previously 660). Start a fresh training run for
+this layout. The contact evaluator and motion-suite evaluator retain the
+original inputs when loading older checkpoints from their saved configuration.
+
+Reference corner features and the left/right height difference are cached per
+motion frame and shared by actor and critic. Each observation still selects
+only its requested offsets. Editing the reference tensors or nominal COM
+parameters invalidates the corresponding cache. The controller also reuses
+fixed joint-axis matrices; its solver settings and control rates are unchanged.
+
+FORCE2 v1 training logs a compact set: weighted per-step reward components under
+`Rewards/`, full-motion completion/attempts, failures and left/right swing lift,
+requested-swing fraction and load under `Tracking/`, and QP failures under
+`Policy/`. Standard `Train/`, `Loss/`, `Policy/` and `Perf/` curves remain,
+including force-output mean regularization diagnostics. Per-motion sampling,
+per-corner noise and detailed contact breakdowns are omitted. Legacy step
+diagnostics discarded by the runner are skipped; explicit diagnostic recording
+still enables controller diagnostics. W&B receives one scalar batch per
+iteration, and PPO diagnostic scalars are transferred together after an update.
+
 For the full future-reference ablation, pass **`--reference_mode full`**.
 Every selected frame `(0, 1, 3, 5, 10)` then contains all 23 joint positions,
 23 joint velocities, and root position, WXYZ orientation, linear velocity and

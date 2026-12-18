@@ -201,18 +201,24 @@ def attach_onnx_metadata(env: ManagerBasedRLEnv, run_path: str, path: str, filen
             metadata['actor_reference_body_names'] = list(robot_data.body_names)
         momentum_term = getattr(env.observation_manager.cfg.policy, 'reference_momentum', None)
         clearance_term = getattr(env.observation_manager.cfg.policy, 'reference_clearance', None)
+        height_difference_term = getattr(env.observation_manager.cfg.policy, 'reference_foot_height_difference', None)
         if clearance_term is not None:
             metadata.update(clearance_term.func.export_metadata)
             metadata['actor_reference_clearance_frame_offsets'] = list(clearance_term.params['offsets'])
             metadata['actor_reference_clearance_scale'] = clearance_term.scale
+        if height_difference_term is not None:
+            metadata.update(height_difference_term.func.export_metadata)
+            metadata['actor_reference_foot_height_difference_frame_offsets'] = list(height_difference_term.params['offsets'])
+            metadata['actor_reference_foot_height_difference_scale'] = height_difference_term.scale
         if momentum_term is not None:
             metadata.update(momentum_term.func.export_metadata)
             metadata['actor_reference_momentum_frame_offsets'] = list(momentum_term.params['offsets'])
-            # Use manager order: these blocks are concatenated independently.
-            block_names = {'reference': 'reference_window', 'actual_state': 'actual_state_history',
-                           'reference_momentum': 'reference_momentum_window'}
-            metadata['actor_inputs'] = ','.join(block_names.get(name, name)
-                for name in env.observation_manager.active_terms['policy'])
+        # Use manager order: these blocks are concatenated independently.
+        block_names = {'reference': 'reference_window', 'actual_state': 'actual_state_history',
+                       'reference_momentum': 'reference_momentum_window',
+                       'reference_foot_height_difference': 'reference_foot_height_difference_window'}
+        metadata['actor_inputs'] = ','.join(block_names.get(name, name)
+            for name in env.observation_manager.active_terms['policy'])
     elif "wbc_acc" in env.action_manager.active_terms:
         wbc_acc = env.action_manager.get_term("wbc_acc")
         controller = wbc_acc.cfg.controller

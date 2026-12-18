@@ -287,12 +287,13 @@ def test_gpu_action_reset_and_ground_contacts(action_modules):
 
 
 @pytest.mark.parametrize('smoothing_weight', [0., .01])
-def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, smoothing_weight):
+@pytest.mark.parametrize('step_diagnostics', [False, True])
+def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, smoothing_weight, step_diagnostics):
     from wbc_acc_contact_policy import available_vertices
     cfg.torque_smoothing_weight = smoothing_weight
     _, gpu = action_modules
     term = object.__new__(gpu.WBCACCGPUAction)
-    term.cfg = SimpleNamespace(record_diagnostics=False, controller=cfg)
+    term.cfg = SimpleNamespace(record_diagnostics=False, log_step_diagnostics=step_diagnostics, controller=cfg)
     state = standing_state(WBCACCTorchModel())
     state['v'][:, 6:] = 100.
     term._env = SimpleNamespace(num_envs=1, device='cpu', physics_dt=.002, cfg=SimpleNamespace(decimation=10),
@@ -322,7 +323,10 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, s
     term._asset = SimpleNamespace(set_joint_effort_target=lambda x: applied.append(x.clone()))
     term.apply_actions()
     assert term.failure_count.item() == 1
-    assert term._env.extras['log']['WBCACC/solver_failure_fraction'] == 1
+    if step_diagnostics:
+        assert term._env.extras['log']['WBCACC/solver_failure_fraction'] == 1
+    else:
+        assert 'log' not in term._env.extras
     assert torch.isfinite(applied[0]).all()
     assert applied[0].abs().max() <= 10.
     torch.testing.assert_close(applied[0], torch.full_like(applied[0], -10.))

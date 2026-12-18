@@ -12,6 +12,12 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        self._compact_logging = (hasattr(env.cfg, 'physical_reward')
+                                 and not env.cfg.actions.wbc_force.record_diagnostics)
+        if self._compact_logging:
+            # Preserve the parent's single-clip sampler diagnostics, but stop
+            # computing/reset-aggregating tracking metrics the runner discards.
+            self.metrics = {key: value for key, value in self.metrics.items() if key.startswith('sampling_')}
         if self.motion.num_clips > 1:
             counts = [int((end-start)*env.step_dt)+1 for start, end in self.motion.clip_slices]
             self.clip_bin_slices = []
@@ -35,6 +41,10 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         self.sampling_iteration = 0
         self.length_weighted = None
         self.set_sampling_iteration(0)
+
+    def _update_metrics(self):
+        if not getattr(self, '_compact_logging', False):
+            super()._update_metrics()
 
     def set_sampling_iteration(self, iteration):
         probabilities, weighted = clip_sampling_probabilities(self.motion.clip_lengths, iteration, self.sampling_cfg)
@@ -73,6 +83,8 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
                   /self.counts_per_bin[sampled]*(lengths-1)).long()
         frames = torch.where(torch.rand(len(env_ids), device=self.device) < probability, 0, frames)
         self.time_steps[env_ids] = starts+frames
+        if self._compact_logging:
+            return
         probabilities *= 1.-probability
         for clip, (start, _) in enumerate(self.clip_bin_slices):
             probabilities[start] += probability*self.clip_probabilities[clip]
@@ -87,6 +99,9 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         if not hasattr(self._env, '_wbc_force_metrics'):
             self._env._wbc_force_metrics = ForceMetrics()
         metrics = self._env._wbc_force_metrics
+        if self._compact_logging:
+            metrics.mean('Sampling/length_weighted', torch.tensor(int(self.length_weighted), device=self.device))
+            return
         for name, value in (('iteration', self.sampling_iteration),
                             ('length_weighted', int(self.length_weighted))):
             metrics.mean('Sampling/'+name, torch.tensor(value, device=self.device))

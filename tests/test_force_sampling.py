@@ -107,6 +107,30 @@ def test_warmup_preserves_original_sampling_exactly(tmp_path):
     torch.testing.assert_close(updated.time_steps, original.time_steps)
 
 
+def test_compact_diagnostics_preserve_sampling_and_rng_exactly(tmp_path):
+    from test_motion_library import write_clip, library
+    write_clip(tmp_path/'a.npz', 100)
+    write_clip(tmp_path/'b.npz', 1000)
+    motion = library.MotionLibrary(tmp_path)
+    cfg = NS(start_from_beginning_probability=.2, adaptive_uniform_ratio=.1, adaptive_kernel_size=1)
+    env = NS(num_envs=200, step_dt=.02, cfg=NS(force_sampling=Config()),
+             termination_manager=NS(terminated=torch.zeros(200, dtype=torch.bool)))
+    cls = motion_class(motion)
+    original = cls(cfg, env)
+    env.cfg.physical_reward = object()
+    env.cfg.actions = NS(wbc_force=NS(record_diagnostics=False))
+    compact = cls(cfg, env)
+    for command in (original, compact):
+        command.bin_failed_count[-1] = 100.
+        command.set_sampling_iteration(4000)
+        torch.manual_seed(13)
+        command._adaptive_sampling(torch.arange(env.num_envs))
+        command.rng_after = torch.random.get_rng_state()
+    torch.testing.assert_close(compact.time_steps, original.time_steps, atol=0, rtol=0)
+    assert torch.equal(compact.rng_after, original.rng_after)
+    compact._update_metrics()  # Parent fixture has no implementation: this must be a no-op.
+
+
 def runner_fixture():
     class Command:
         def __init__(self):

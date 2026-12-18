@@ -28,12 +28,14 @@ def exporter(monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd", "wbc_force2_full", "wbc_authority"])
+@pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd",
+                                   "wbc_force2_full", "wbc_force2_v1", "wbc_force2_v1_full", "wbc_authority"])
 @pytest.mark.parametrize("nominal", [False, True])
 def test_metadata_export(exporter, tmp_path, hybrid, nominal):
     learned_gains = hybrid == 'wbc_force2_pd'
-    full_reference = hybrid == 'wbc_force2_full'
-    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd', 'wbc_force2_full')
+    full_reference = hybrid in ('wbc_force2_full', 'wbc_force2_v1_full')
+    height_difference = hybrid in ('wbc_force2_v1', 'wbc_force2_v1_full')
+    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd', 'wbc_force2_full') or height_difference
     if force2:
         hybrid = 'wbc_force'
     joints = [f"joint_{i}" for i in range(23)]
@@ -88,6 +90,24 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
                 env.observation_manager.active_terms['policy'].append('reference_momentum')
                 env.observation_manager.cfg.policy.to_dict = lambda: {
                     'reference': vars(reference), 'actual_state': vars(actual), 'reference_momentum': vars(momentum)}
+                if height_difference:
+                    # Also exercise the existing clearance block and manager concatenation order.
+                    clearance_func = NS(export_metadata={
+                        'actor_reference_clearance_layout': 'frame_major:left_corners_0_1_2_3,right_corners_0_1_2_3',
+                        'actor_reference_clearance_units': 'meters',
+                        'actor_reference_clearance_floor_padding_removed': True})
+                    clearance = NS(func=clearance_func, params={'offsets': (0, 1, 3, 5, 10)},
+                                   history_length=0, scale=10.)
+                    gap = NS(func=observations.reference_foot_height_difference_window,
+                             params={'offsets': (0, 1, 3, 5, 10)}, history_length=0, scale=10.)
+                    policy_cfg = env.observation_manager.cfg.policy
+                    policy_cfg.reference_clearance = clearance
+                    policy_cfg.reference_foot_height_difference = gap
+                    env.observation_manager.active_terms['policy'].extend([
+                        'reference_clearance', 'reference_foot_height_difference'])
+                    policy_cfg.to_dict = lambda: {
+                        'reference': vars(reference), 'actual_state': vars(actual), 'reference_momentum': vars(momentum),
+                        'reference_clearance': vars(clearance), 'reference_foot_height_difference': vars(gap)}
     elif hybrid:
         env.hybrid_controller = NS(action_dim=57, end_effector_names=["left_foot", "right_foot", "left_hand", "right_hand"],
             desired_linear_velocity_scale=.25, desired_angular_velocity_scale=.5, torque_action_scale=.1)
@@ -162,11 +182,27 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
             assert metadata['actor_reference_angular_momentum_origin'] == 'reference_whole_body_com'
             assert metadata['actor_reference_momentum_units'] == 'linear:kg*m/s;angular:kg*m^2/s'
             assert metadata['actor_reference_momentum_source'] == 'nominal_qp_model:Ag(q_ref)@v_ref'
+        if height_difference:
+            prefix = 'actor_reference_foot_height_difference_'
+            assert metadata[prefix+'layout'] == 'frame_major:min_left_sole_corner_z_minus_min_right_sole_corner_z'
+            assert metadata[prefix+'frame_size'] == '1'
+            assert [float(x) for x in metadata[prefix+'frame_offsets'].split(',')] == [0, 1, 3, 5, 10]
+            assert metadata[prefix+'units'] == 'meters'
+            assert metadata[prefix+'axis'] == 'world_z'
+            assert metadata[prefix+'source'] == 'reference_foot_poses_and_stored_sole_vertices'
+            assert metadata[prefix+'floor_required'] == 'False'
+            assert float(metadata[prefix+'scale']) == 10.
+            assert float(metadata['actor_reference_clearance_scale']) == 10.
+            assert metadata['observation_names'].split(',') == env.observation_manager.active_terms['policy']
+        else:
+            assert not any(key.startswith('actor_reference_foot_height_difference_') for key in metadata)
         assert metadata["actor_inputs"] == ("reference_window,actual_state_history"
-            + (",reference_momentum_window" if force2 else ""))
+            + (",reference_momentum_window" if force2 else "")
+            + (",reference_clearance,reference_foot_height_difference_window" if height_difference else ""))
         assert [float(x) for x in metadata["actor_reference_frame_offsets"].split(",")] == [0, 1, 3, 5, 10]
         assert [float(x) for x in metadata["actor_actual_state_frame_offsets"].split(",")] == [-4, -3, -2, -1, 0]
-        assert [float(x) for x in metadata["observation_history_lengths"].split(",")] == ([1, 5, 1] if force2 else [1, 5])
+        assert [float(x) for x in metadata["observation_history_lengths"].split(",")] == (
+            ([1, 5, 1] if force2 else [1, 5])+([1, 1] if height_difference else []))
         assert metadata["actor_actual_state_history_reset"] == "repeat_first_state_of_new_episode"
         assert float(metadata["actor_state_sample_dt"]) == .02
         assert [float(x) for x in metadata["contact_force_max"].split(",")] == [310.]*8

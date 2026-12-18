@@ -271,6 +271,25 @@ def test_terms_share_one_physical_sample_and_ignore_actions(terms):
     assert all(torch.isfinite(value).all() for value in before)
 
 
+def test_compact_metrics_keep_reward_components_lift_and_solver_health(terms):
+    env = integration_env()
+    action = env.action_manager.get_term('wbc_force')
+    action.qp_failed = torch.tensor([True, False])
+    env.termination_manager.terminated[:] = action.qp_failed
+    for cls, weight in ((terms.ContactShapeReward, 3.), (terms.GroundMovementReward, 2.),
+                        (terms.PhysicalBalanceReward, 1.), (terms.UnwantedLoadPenalty, -1.),
+                        (terms.PhysicalFailurePenalty, -2.)):
+        cls(NS(params={}, weight=weight), env)(env)
+    values = env._wbc_force_metrics.drain()
+    assert values['WBCForce/Physical/qp_failures'] == 1.
+    assert values['WBCForce/Physical/failure_reward_per_step'] == -1.
+    for key in ('contact', 'movement', 'balance', 'load'):
+        assert f'WBCForce/Physical/{key}_reward_per_step' in values
+    assert 'WBCForce/Physical/left_swing_present_percent' in values
+    assert not any('tilt_' in key or 'slide_' in key or 'sustained_' in key or '_cost' in key for key in values)
+    assert 'lifted' not in env._force2_physical_state.window.data
+
+
 def test_a_single_large_impact_does_not_count_as_sustained_contact(terms):
     env = integration_env()
     for sensor in env.scene.sensors.values():

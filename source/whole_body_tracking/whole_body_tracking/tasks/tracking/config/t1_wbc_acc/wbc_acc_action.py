@@ -303,5 +303,6 @@ class WBCACCActionCfg(ActionTermCfg):
     contact_off_force: float = 5.
     residual_tolerance: float = 2e-5
     record_diagnostics: bool = False
+    log_step_diagnostics: bool = True
     standing_only: bool = False
     force_full_contact: bool = False  # ACC/AUTH diagnostic override; FORCE always uses caps without geometry gating.

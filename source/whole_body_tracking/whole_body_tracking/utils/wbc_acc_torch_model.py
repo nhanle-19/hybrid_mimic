@@ -57,6 +57,10 @@ class WBCACCTorchModel:
         self.inertia = principal @ torch.diag_embed(diagonal) @ principal.transpose(-1, -2)
         self.gravity = tensor([0., 0., -9.81])
         self.eye3 = torch.eye(3, device=device, dtype=dtype)
+        # Joint axes are fixed in the exported robot tree. Keep their Rodrigues
+        # matrices instead of rebuilding them for every controller update.
+        self.axis_skew = tuple(skew(joint[5]) for joint in self.tree)
+        self.axis_skew_squared = tuple(axis@axis for axis in self.axis_skew)
 
     def state(self, q, v):
         q, v = q.to(dtype=self.dtype), v.to(dtype=self.dtype)
@@ -71,11 +75,12 @@ class WBCACCTorchModel:
             rp, pp, wp = rotations[parent], positions[parent], omegas[parent]
             offset0 = mv(rp, p0.expand(n, -1))
             pivot = pp+offset0
-            axis_world = mv(rp@r0, axis.expand(n, -1))
+            parent_joint_rotation = rp@r0
+            axis_world = mv(parent_joint_rotation, axis.expand(n, -1))
             angle, speed = q[:, 7+index], v[:, 6+index]
-            ax = skew(axis)
-            joint_r = self.eye3+torch.sin(angle)[:, None, None]*ax+(1-torch.cos(angle))[:, None, None]*(ax@ax)
-            rc = rp@r0@joint_r@r1.T
+            joint_r = (self.eye3+torch.sin(angle)[:, None, None]*self.axis_skew[index]
+                       +(1-torch.cos(angle))[:, None, None]*self.axis_skew_squared[index])
+            rc = parent_joint_rotation@joint_r@r1.T
             offset1 = mv(rc, p1.expand(n, -1))
             pc = pivot-offset1
             wc = wp+axis_world*speed[:, None]

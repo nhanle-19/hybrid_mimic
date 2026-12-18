@@ -43,6 +43,8 @@ def config(observations):
                                 params={'offsets': (0, 1, 3, 5, 10)}, history_length=0),
                     reference_momentum=NS(func=observations.reference_momentum_window,
                                           params={'offsets': (0, 1, 3, 5, 10)}, history_length=0),
+                    reference_foot_height_difference=NS(func=observations.reference_foot_height_difference_window,
+                        params={'offsets': (0, 1, 3, 5, 10)}, history_length=0, scale=10.),
                     actual_state=NS(history_length=5))
         for name in ('policy', 'critic')}))
 
@@ -90,14 +92,18 @@ def evaluation_helpers():
 
 @pytest.mark.parametrize('mode', ['points', 'full'])
 @pytest.mark.parametrize('has_momentum', [False, True])
+@pytest.mark.parametrize('has_height_difference', [False, True])
 def test_evaluator_restores_saved_reference_mode_and_checks_other_fields(observations, evaluation_helpers,
-                                                                       mode, has_momentum):
+                                                                       mode, has_momentum, has_height_difference):
     training = config(observations)
     observations.configure_reference_mode(training, mode)
     saved = {'observations': {name: group.to_dict() for name, group in vars(training.observations).items()}}
     if not has_momentum:
         for group in saved['observations'].values():
             group.pop('reference_momentum')
+    if not has_height_difference:
+        for group in saved['observations'].values():
+            group.pop('reference_foot_height_difference')
     # The evaluator reads string scalars from BaseLoader, not Python callables.
     saved = yaml.load(yaml.safe_dump(evaluation_helpers['normalized'](saved)), Loader=yaml.BaseLoader)
     configure = evaluation_helpers['configure_checkpoint_observations']
@@ -107,6 +113,7 @@ def test_evaluator_restores_saved_reference_mode_and_checks_other_fields(observa
     for name, group in vars(cfg.observations).items():
         assert group.reference.func is getattr(training.observations, name).reference.func
         assert hasattr(group, 'reference_momentum') == has_momentum
+        assert hasattr(group, 'reference_foot_height_difference') == has_height_difference
 
     cfg = config(observations)
     cfg.observations.critic.reference.params = {'offsets': (0, 1)}
@@ -115,3 +122,19 @@ def test_evaluator_restores_saved_reference_mode_and_checks_other_fields(observa
     for group in vars(cfg.observations).values():
         assert group.reference.func is observations.reference_window
         assert hasattr(group, 'reference_momentum')  # No partial updates on failure.
+        assert hasattr(group, 'reference_foot_height_difference')
+
+
+@pytest.mark.parametrize('mismatch', ['missing', 'scale', 'offsets'])
+def test_evaluator_rejects_incompatible_height_difference(observations, evaluation_helpers, mismatch):
+    cfg = config(observations)
+    saved = {'observations': {name: group.to_dict() for name, group in vars(cfg.observations).items()}}
+    group = cfg.observations.policy
+    if mismatch == 'missing':
+        del group.reference_foot_height_difference
+    elif mismatch == 'scale':
+        group.reference_foot_height_difference.scale = 1.
+    else:
+        group.reference_foot_height_difference.params = {'offsets': (0, 1)}
+    with pytest.raises(ValueError, match='observations differ: policy'):
+        evaluation_helpers['configure_checkpoint_observations'](cfg, saved)

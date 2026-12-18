@@ -96,12 +96,15 @@ def update_force_ppo(ppo, cfg):
             ppo.reduce_parameters()
         torch.nn.utils.clip_grad_norm_(ppo.policy.parameters(), ppo.max_grad_norm)
         ppo.optimizer.step()
-        totals['value_function'] += value_loss.item()
-        totals['surrogate'] += surrogate.item()
-        totals['entropy'] += entropy.mean().item()
-        totals['mean_regularization'] += regularization.item()
-        totals['force_mean_abs'] += mean[..., :8].detach().abs().mean().item()
-        totals['force_mean_outside_limit_percent'] += 100.*(mean[..., :8].detach().abs()>cfg.limit).float().mean().item()
+        # Diagnostic reductions stay on device until the update ends. Double
+        # accumulation preserves the previous Python-float summation precision.
+        totals['value_function'] += value_loss.detach().double()
+        totals['surrogate'] += surrogate.detach().double()
+        totals['entropy'] += entropy.detach().mean().double()
+        totals['mean_regularization'] += regularization.detach().double()
+        totals['force_mean_abs'] += mean[..., :8].detach().abs().mean().double()
+        totals['force_mean_outside_limit_percent'] += 100.*(mean[..., :8].detach().abs()>cfg.limit).float().mean().double()
         count += 1
     ppo.storage.clear()
-    return {key: value/count for key, value in totals.items()}
+    values = (torch.stack(list(totals.values()))/count).cpu().tolist()
+    return dict(zip(totals, values))

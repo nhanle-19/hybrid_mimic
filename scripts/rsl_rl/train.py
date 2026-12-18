@@ -383,11 +383,19 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # run training
     # FORCE randomizes motion phase directly. Randomizing an unrelated timeout
     # counter would truncate some of the frame-zero monitoring episodes.
-    runner.learn(num_learning_iterations=agent_cfg.max_iterations,
-                 init_at_random_ep_len=not hasattr(env.unwrapped, '_wbc_force_metrics'))
-
-    # close the simulator
-    env.close()
+    try:
+        runner.learn(num_learning_iterations=agent_cfg.max_iterations,
+                     init_at_random_ep_len=not hasattr(env.unwrapped, '_wbc_force_metrics'))
+    finally:
+        # Isaac shutdown can bypass Python's exit handlers. Finish the logger
+        # explicitly so queued W&B history and TensorBoard events reach disk.
+        try:
+            if runner.writer is not None:
+                if hasattr(runner.writer, 'stop'):
+                    runner.writer.stop()
+                runner.writer.close()
+        finally:
+            env.close()
 
 
 if __name__ == "__main__":

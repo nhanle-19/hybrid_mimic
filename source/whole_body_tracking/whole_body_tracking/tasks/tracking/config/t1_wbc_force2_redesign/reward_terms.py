@@ -72,6 +72,7 @@ def reference_geometry(env):
 class _PhysicalState:
     def __init__(self, env):
         self.env, self.command = env, env.command_manager.get_term('motion')
+        self.action = env.action_manager.get_term('wbc_force')
         self.cfg = getattr(env.cfg, 'physical_reward', PhysicalRewardCfg())
         # Hydra can override a field after construction; validate final values.
         self.cfg.__post_init__()
@@ -135,7 +136,7 @@ class _PhysicalState:
         self.window.append(velocity=velocity, reference_velocity=ref['velocity'][frame],
                            angular=angular, reference_angular=ref['angular'][frame],
                            ground=intent['ground'], foot_ground=intent['foot_ground'],
-                           contact=contact_presence, lifted=lifted.float(), swing=intent['swing'])
+                           contact=contact_presence)
         duration = self.window.duration(env.step_dt)[:, None]
         contact = contact_cost(height, intent, self.window.mean('contact'), cfg)
         movement = movement_cost(self.window.mean('velocity', 'ground'),
@@ -154,41 +155,28 @@ class _PhysicalState:
         load = load_cost(force_bw, intent, cfg)
         self.result = dict(contact=contact.mean(-1), movement=movement.mean(-1),
                            balance=balance, load=load.sum(-1))
-        self._log(intent, height, force_bw, lifted, contact, movement, balance, load, frame)
+        self._log(intent, force_bw, lifted, frame)
         self.last_frame.copy_(frame)
         self.cache_step = step
         return self.result
 
-    def _log(self, intent, height, force_bw, lifted, contact, movement, balance, load, frame):
+    def _log(self, intent, force_bw, lifted, frame):
         metrics, env = _metrics(self.env), self.env
-        for name, cost in (('contact', contact), ('movement', movement), ('balance', balance), ('load', load)):
-            metrics.mean('Physical/'+name+'_cost', cost)
-            metrics.mean('Physical/'+name+'_cost_above_one_percent', 100.*(cost > 1.))
-        sustained = (self.window.mean('lifted') >= 1.-1e-6) & (self.window.mean('swing') >= .9)
-        sustained &= (self.window.duration(env.step_dt) >= self.cfg.window_s-1e-7)[:, None]
         for i, side in enumerate(('left', 'right')):
             swing = intent['swing'][:, i] >= .9
-            slide = intent['slide'][:, i] >= .9
-            ground = intent['ground'][:, i]
-            tilt = (ground.amax(-1) >= .9) & (ground.amin(-1) <= .1)
             metrics.mean(f'Physical/{side}_swing_present_percent', 100.*swing)
-            metrics.mean(f'Physical/{side}_slide_present_percent', 100.*slide)
-            metrics.mean(f'Physical/{side}_tilt_present_percent', 100.*tilt)
             metrics.mean(f'Physical/{side}_swing_lift_percent', 100.*lifted[:, i], swing)
-            metrics.mean(f'Physical/{side}_swing_sustained_window_percent', 100.*sustained[:, i], swing)
             metrics.mean(f'Physical/{side}_swing_load_bw', force_bw[:, i], swing)
-            metrics.mean(f'Physical/{side}_slide_load_bw', force_bw[:, i], slide)
-            metrics.mean(f'Physical/{side}_tilt_contact_cost', contact[:, i], tilt)
-            metrics.mean(f'Physical/{side}_slide_movement_cost', movement[:, i], slide)
         starts, lengths = _clip_bounds(self.command)
         failed = env.termination_manager.terminated
         completed = (frame >= starts+lengths-1) & ~failed
         finished = failed | completed
         full = self.start_frame == starts
-        metrics.mean('Physical/attempt_completion_percent', 100.*completed, finished)
         metrics.mean('Physical/full_motion_completion_percent', 100.*completed, finished & full)
         metrics.count('Physical/full_motion_attempts', finished & full)
         metrics.count('Physical/failures', failed)
+        if hasattr(self.action, 'qp_failed'):
+            metrics.count('Physical/qp_failures', self.action.qp_failed)
 
 
 def physical_state(env):
@@ -234,4 +222,6 @@ class PhysicalFailurePenalty(ManagerTermBase):
     def __call__(self, env):
         # RewardManager multiplies every term by dt, including terminal terms.
         # weight=-2 therefore produces exactly -2 once, independent of clip length.
-        return env.termination_manager.terminated.float()/env.step_dt
+        value = env.termination_manager.terminated.float()/env.step_dt
+        _metrics(env).mean('Physical/failure_reward_per_step', value*self.cfg.weight*env.step_dt)
+        return value

@@ -137,6 +137,62 @@ def test_reference_translation_does_not_supply_floor_height():
     torch.testing.assert_close(observations.reference_window(env, offsets=(1, 3)), before)
 
 
+@pytest.mark.parametrize('offsets', [(0, 1, 3, 5, 10), (10, 0, 1, 0)])
+def test_foot_height_difference_matches_com_relative_corner_minima(offsets):
+    env = make_env(make_motion(), [0, 10, 11])
+    expected = []
+    for start in (0, 10, 11):
+        row = []
+        for offset in offsets:
+            corners = contact_frame(env, min(start+offset, 11)).reshape(2, 4, 6)
+            row.append(corners[0, :, 2].min()-corners[1, :, 2].min())
+        expected.append(torch.stack(row))
+    # The explicit cue itself does not need the COM model or measured state.
+    del env.action_manager
+    result = observations.reference_foot_height_difference_window(env, offsets)
+    assert result.shape == (3, len(offsets))
+    torch.testing.assert_close(result, torch.stack(expected))
+    with pytest.raises(ValueError, match='nonnegative'):
+        observations.reference_foot_height_difference_window(env, offsets=(-1,))
+
+
+def test_foot_height_difference_needs_only_reference_feet_and_is_translation_invariant():
+    motion = make_motion()
+    env = make_env(motion, [0, 7])
+    before = observations.reference_foot_height_difference_window(env)
+    del env.action_manager, motion.joint_pos, motion.joint_vel
+    del motion._body_lin_vel_w, motion._body_ang_vel_w
+    others = [i for i in range(24) if i not in (5, 18)]
+    motion._body_pos_w[:, others] = float('nan')
+    motion._body_quat_w[:, others] = float('nan')
+    motion._body_pos_w += torch.arange(12)[:, None, None]*torch.tensor([.3, -.2, .7])
+    env.scene = NS(terrain=NS(ground_height=999.), env_origins=torch.full((2, 3), float('nan')))
+    env.command_manager.get_term('motion').robot.data = NS(body_pos_w=torch.full((2, 24, 3), float('nan')))
+    torch.testing.assert_close(observations.reference_foot_height_difference_window(env), before,
+                               atol=1e-6, rtol=1e-5)
+
+
+def test_foot_height_difference_ignores_supported_toe_roll_and_preserves_lift_side():
+    motion = make_motion()
+    motion._body_pos_w.zero_()
+    motion._body_quat_w.zero_()
+    motion._body_quat_w[..., 0] = 1.
+    angle = torch.linspace(0., .8, 12)
+    motion._body_quat_w[:, 18, 0] = torch.cos(angle/2)
+    motion._body_quat_w[:, 18, 2] = torch.sin(angle/2)
+    # Keep the left toe and the flat right sole at the same height.
+    motion._body_pos_w[:, 18, 2] = .1215*torch.sin(angle)+.03*torch.cos(angle)
+    motion._body_pos_w[:, 5, 2] = .03
+    env = make_env(motion, list(range(12)))
+    observe = observations.reference_foot_height_difference_window
+    torch.testing.assert_close(observe(env, (0,)), torch.zeros(12, 1))
+    assert motion._body_pos_w[-1, 18, 2]-motion._body_pos_w[-1, 5, 2] > .05
+    motion._body_pos_w[:, 18, 2] += .04
+    torch.testing.assert_close(observe(env, (0,)), torch.full((12, 1), .04))
+    motion._body_pos_w[:, 5, 2] += .09
+    torch.testing.assert_close(observe(env, (0,)), torch.full((12, 1), -.05))
+
+
 def test_corner_velocity_includes_rotation_and_keeps_world_translation():
     motion = make_motion()
     motion._body_lin_vel_w.zero_()
@@ -158,6 +214,64 @@ def test_current_only_reference_does_not_require_contact_model():
     env = make_env(make_motion(), [0])
     del env.action_manager
     assert observations.reference_window(env, offsets=(0,)).shape == (1, 59)
+
+
+def test_reference_cache_reuses_geometry_across_windows_and_invalidates_edits(monkeypatch):
+    motion = make_motion()
+    env = make_env(motion, [0, 10])
+    original = observations._compute_contact_reference
+    calls = []
+    def compute(*args):
+        calls.append(args[-1].clone())
+        return original(*args)
+    monkeypatch.setattr(observations, '_compute_contact_reference', compute)
+    observations.reference_window(env)
+    assert len(calls) == 1
+    command = env.command_manager.get_term('motion')
+    command.time_steps[:] = torch.tensor([1, 11])
+    result = observations.reference_window(env)
+    assert len(calls) == 1  # The critic and later steps reuse the same per-frame cache.
+    torch.testing.assert_close(result[0, 59:107], contact_frame(env, 2))
+    # A manager may scale an observation in place; cached values stay unscaled.
+    result.mul_(10.)
+    torch.testing.assert_close(observations.reference_window(env)[0, 59:107], contact_frame(env, 2))
+    motion._body_pos_w[:, 18, 2] += .02
+    result = observations.reference_window(env)
+    assert len(calls) == 2
+    torch.testing.assert_close(result[0, 59:107], contact_frame(env, 2))
+    env.action_manager.get_term('wbc_force').dynamics.mass[0] *= 2.
+    result = observations.reference_window(env)
+    assert len(calls) == 3
+    torch.testing.assert_close(result[0, 59:107], contact_frame(env, 2))
+
+
+def test_height_cache_reuses_foot_geometry_and_invalidates_orientation(monkeypatch):
+    model = sys.modules['whole_body_tracking.utils.wbc_acc_torch_model']
+    original = model.rotation_xyzw
+    calls = []
+    def rotate(quat):
+        calls.append(quat.shape)
+        return original(quat)
+    monkeypatch.setattr(model, 'rotation_xyzw', rotate)
+    motion = make_motion()
+    env = make_env(motion, [0])
+    before = observations.reference_foot_height_difference_window(env)
+    observations.reference_foot_height_difference_window(env, offsets=(1, 5))
+    assert len(calls) == 1
+    motion._body_quat_w[:, 18] = torch.tensor([1., 0., 0., 0.])
+    after = observations.reference_foot_height_difference_window(env)
+    assert len(calls) == 2 and not torch.allclose(after, before)
+
+
+def test_unversioned_inference_references_keep_live_selected_frame_behavior():
+    with torch.inference_mode():
+        motion = make_motion()
+        env = make_env(motion, [0])
+        before = observations.reference_foot_height_difference_window(env)
+        motion._body_pos_w[:, 18, 2] += .03
+        after = observations.reference_foot_height_difference_window(env)
+        torch.testing.assert_close(after, before+.03)
+        assert not hasattr(env, '_force2_height_difference_cache')
 
 
 @pytest.mark.parametrize('offsets', [(0, 1, 3, 5, 10), (10, 0, 1, 0), (1, 3)])
@@ -194,7 +308,7 @@ def test_full_reference_exposes_future_joint_changes_while_points_does_not():
     torch.testing.assert_close(observations.full_reference_window(env), expected)
 
 
-@pytest.mark.parametrize('mode', ['points', 'full'])
+@pytest.mark.parametrize('mode', ['points', 'full', 'height_difference'])
 def test_lookahead_clamps_within_each_motion_clip(tmp_path, mode):
     source = make_motion()
     for name, frames in [('a', slice(0, 3)), ('b', slice(3, 12))]:
@@ -205,10 +319,16 @@ def test_lookahead_clamps_within_each_motion_clip(tmp_path, mode):
                  body_names=np.asarray(BODY_NAMES))
     motion = MotionLibrary(tmp_path)
     env = make_env(motion, [1, 2, 3, 11])
-    function = observations.reference_window if mode == 'points' else observations.full_reference_window
+    function = {'points': observations.reference_window, 'full': observations.full_reference_window,
+                'height_difference': observations.reference_foot_height_difference_window}[mode]
     result = function(env)
     for row, start in enumerate((1, 2, 3, 11)):
         end = 2 if start < 3 else 11
+        if mode == 'height_difference':
+            for column, offset in enumerate((0, 1, 3, 5, 10)):
+                corners = contact_frame(env, min(start+offset, end)).reshape(2, 4, 6)
+                torch.testing.assert_close(result[row, column], corners[0, :, 2].min()-corners[1, :, 2].min())
+            continue
         for i, offset in enumerate((1, 3, 5, 10)):
             frame = min(start+offset, end)
             if mode == 'points':
@@ -252,6 +372,31 @@ def test_force2_configuration_uses_contact_lookahead_for_both_networks():
         assert group.reference_momentum.history_length == 0
     assert cfg.observations.policy.actual_state.func is observations.estimated_root_joint_state
     assert cfg.observations.critic.actual_state.func is namespace['actual_root_joint_state']
+
+
+def test_force2_v1_appends_height_difference_to_both_networks():
+    import ast
+    tree = ast.parse((SOURCE/'tasks/tracking/config/t1_wbc_force2_redesign/flat_env_cfg.py').read_text())
+    configure = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name == 'configure_physical_rewards')
+    namespace = dict(reference_clearance_window=object(),
+                     reference_foot_height_difference_window=observations.reference_foot_height_difference_window,
+                     WBCForceRewardsCfg=NS, ObservationTermCfg=NS)
+    exec(compile(ast.Module(body=[configure], type_ignores=[]), '<force2_v1_config>', 'exec'), namespace)
+    cfg = NS(actions=NS(wbc_force=NS()),
+             observations=NS(**{name: NS(reference=object(), actual_state=object(), reference_momentum=object())
+                               for name in ('policy', 'critic')}))
+    before = {name: vars(group).copy() for name, group in vars(cfg.observations).items()}
+    namespace['configure_physical_rewards'](cfg)
+    assert cfg.actions.wbc_force.log_step_diagnostics is False
+    for name, group in vars(cfg.observations).items():
+        for key, value in before[name].items():
+            assert getattr(group, key) is value
+        gap = group.reference_foot_height_difference
+        assert gap.func is observations.reference_foot_height_difference_window
+        assert gap.params == group.reference_clearance.params == {'offsets': (0, 1, 3, 5, 10)}
+        assert gap.history_length == 0
+        assert gap.scale == group.reference_clearance.scale == 10.
 
 
 @pytest.fixture

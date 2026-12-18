@@ -16,6 +16,7 @@ from whole_body_tracking.utils.distributed_training import (
     DistributedEmpiricalNormalization, normalize_global_advantages, state_fingerprint,
 )
 from whole_body_tracking.utils.force_ppo import force_ppo_updater
+from whole_body_tracking.utils.force_logging import BatchedWandbSummaryWriter, compact_force2_metrics
 
 
 class MyOnPolicyRunner(OnPolicyRunner):
@@ -35,6 +36,7 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         self, env: VecEnv, train_cfg: dict, log_dir: str | None = None, device="cpu", registry_name: str = None
     ):
         super().__init__(env, train_cfg, log_dir, device)
+        self.compact_logging = hasattr(env.unwrapped.cfg, 'physical_reward')
         self.registry_name = registry_name
         self._force_sampling_iteration = self.current_learning_iteration
         self._local_update = self.alg.update
@@ -96,6 +98,8 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         metrics = getattr(self.env.unwrapped, '_wbc_force_metrics', None)
         self._distributed_force_values = (
             metrics.drain(distributed=True, device=self.device) if metrics is not None else {})
+        if getattr(self, 'compact_logging', False):
+            return losses
         command = self.env.unwrapped.command_manager.get_term('motion')
         motion = command.motion
         counts = torch.bincount(motion.frame_clip_ids[command.time_steps], minlength=motion.num_clips)
@@ -118,6 +122,12 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         return losses
 
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
+        if (getattr(self, 'compact_logging', False) and self.log_dir is not None
+                and self.writer is None and not self.disable_logs
+                and self.cfg.get('logger', 'tensorboard').lower() == 'wandb'):
+            self.logger_type = 'wandb'
+            self.writer = BatchedWandbSummaryWriter(log_dir=self.log_dir, flush_secs=10, cfg=self.cfg)
+            self.writer.log_config(self.env.cfg, self.cfg, self.alg_cfg, self.policy_cfg)
         command = self.env.unwrapped.command_manager.get_term('motion')
         if hasattr(command, 'set_sampling_iteration'):
             changed = command.set_sampling_iteration(self._force_sampling_iteration)
@@ -128,6 +138,9 @@ class MotionOnPolicyRunner(OnPolicyRunner):
                 self.env.reset()
         super().learn(num_learning_iterations, init_at_random_ep_len)
         if self.is_distributed:
+            if getattr(self, 'compact_logging', False):
+                self._local_clip_counts = torch.bincount(command.motion.frame_clip_ids[command.time_steps],
+                    minlength=command.motion.num_clips).tolist()
             state = state_fingerprint({'policy': self.alg.policy, 'actor_normalizer': self.obs_normalizer,
                                        'critic_normalizer': self.privileged_obs_normalizer})
             state.update(rank=self.gpu_global_rank, device=str(self.device), num_envs=self.env.num_envs,
@@ -153,8 +166,22 @@ class MotionOnPolicyRunner(OnPolicyRunner):
             values = dict(self._distributed_force_values)
         else:
             values = metrics.drain()
-            for name, value in getattr(self.env.unwrapped, '_force2_domain_randomization_metrics', {}).items():
-                values['DomainRandomization/'+name] = value
+            if not getattr(self, 'compact_logging', False):
+                for name, value in getattr(self.env.unwrapped, '_force2_domain_randomization_metrics', {}).items():
+                    values['DomainRandomization/'+name] = value
+        if getattr(self, 'compact_logging', False):
+            for name, value in compact_force2_metrics(values).items():
+                self.writer.add_scalar(name, value, locs['it'])
+            super().log(dict(locs, ep_infos=[]), width, pad)
+            if hasattr(self.writer, 'flush_scalars'):
+                self.writer.flush_scalars()
+            def percent(name):
+                value = values.get('WBCForce/Physical/'+name)
+                return 'n/a' if value is None else f'{value:.1f}%'
+            print('  Foot lift L/R: '+percent('left_swing_lift_percent')+' / '
+                  +percent('right_swing_lift_percent')+'; full-motion completion '
+                  +percent('full_motion_completion_percent'))
+            return
         policy = self.alg.policy
         std = policy.std if hasattr(policy, 'std') else policy.log_std.exp()
         per_foot = std[:8].reshape(2, -1)

@@ -185,15 +185,16 @@ def configure_checkpoint_observations(cfg, saved):
             sensor['func'] = old_sensor['func']
             sensor['noise'] = old_sensor.get('noise')
             actual['enable_corruption'] = expected.get('enable_corruption')
-        # Momentum was appended as an optional input block. Older networks
+        # These blocks were appended over time. Older networks
         # must receive their original inputs, without padding or truncation.
-        if 'reference_momentum' not in expected and 'reference_momentum' in actual:
-            actual.pop('reference_momentum')
-            removals.append(group)
+        for term in ('reference_momentum', 'reference_foot_height_difference'):
+            if term not in expected and term in actual:
+                actual.pop(term)
+                removals.append((group, term))
         if expected != actual:
             raise ValueError(f'Training/evaluation observations differ: {name}')
-    for group in removals:
-        delattr(group, 'reference_momentum')
+    for group, term in removals:
+        delattr(group, term)
     for reference, function in reference_updates:
         reference.func = function
 

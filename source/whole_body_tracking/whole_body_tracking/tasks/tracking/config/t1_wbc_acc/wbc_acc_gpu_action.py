@@ -242,32 +242,33 @@ class WBCACCGPUAction(WBCACCAction):
         torque = torch.where(self.qp_failed[:, None], fallback, result['torque'])
         self._torques[:, self.pin_to_sim] = torque.to(self._torques.dtype)
         self._torque_history_valid[:] = True
-        tracking_error = (state['q'][:, 7:]-ref['q'][:, 7:]).square().mean(-1).sqrt()
-        saturation = (torque.abs() >= .99*self.limits).double().mean(-1)
-        logs = self._env.extras.setdefault('log', {})
-        logs[f'{self.log_prefix}/solver_failure_fraction'] = failed.float().mean()
-        if smoothing:
-            delta = torque-smoothing['previous_torque']
-            valid = smoothing['torque_history_valid']
-            logs[f'{self.log_prefix}/torque_change_rms'] = (
-                (delta.square().mean(-1)*valid).sum()/valid.sum().clamp_min(1)).sqrt()
-        if 'contact_authority' in result:
-            authority = result['contact_authority']
-            logs[f'{self.log_prefix}/authority_near_boundary_fraction'] = ((authority < .01) | (authority > .99)).float().mean()
-            logs[f'{self.log_prefix}/authority_mean'] = authority.mean()
-        logs[f'{self.log_prefix}/solver_failures_total'] = self.failure_count.sum().float()
-        logs[f'{self.log_prefix}/joint_tracking_rmse'] = tracking_error.mean()
-        logs[f'{self.log_prefix}/torque_saturation_fraction'] = saturation.mean()
-        logs[f'{self.log_prefix}/predicted_normal_force'] = result['wrenches'][..., 2].mean()
-        if ground is not None:
-            logs[f'{self.log_prefix}/measured_normal_force'] = ground[..., 2].mean()
-        if ground is not None and self.previous_wrench is not None and self._clock % self._env.cfg.decimation == 0:
-            measured = self._actual_wrenches()
-            for foot in range(2):
-                for axis, label in enumerate(('fx', 'fy', 'fz', 'mx', 'my', 'mz')):
-                    logs[f'{self.log_prefix}/{FEET[foot]}_predicted_{label}'] = self.previous_wrench[:, foot, axis].mean()
-                    logs[f'{self.log_prefix}/{FEET[foot]}_actual_{label}'] = measured[:, foot, axis].mean()
-            logs[f'{self.log_prefix}/contact_wrench_prediction_rmse'] = (measured-self.previous_wrench).square().mean().sqrt()
+        if self.cfg.record_diagnostics or getattr(self.cfg, 'log_step_diagnostics', True):
+            tracking_error = (state['q'][:, 7:]-ref['q'][:, 7:]).square().mean(-1).sqrt()
+            saturation = (torque.abs() >= .99*self.limits).double().mean(-1)
+            logs = self._env.extras.setdefault('log', {})
+            logs[f'{self.log_prefix}/solver_failure_fraction'] = failed.float().mean()
+            if smoothing:
+                delta = torque-smoothing['previous_torque']
+                valid = smoothing['torque_history_valid']
+                logs[f'{self.log_prefix}/torque_change_rms'] = (
+                    (delta.square().mean(-1)*valid).sum()/valid.sum().clamp_min(1)).sqrt()
+            if 'contact_authority' in result:
+                authority = result['contact_authority']
+                logs[f'{self.log_prefix}/authority_near_boundary_fraction'] = ((authority < .01) | (authority > .99)).float().mean()
+                logs[f'{self.log_prefix}/authority_mean'] = authority.mean()
+            logs[f'{self.log_prefix}/solver_failures_total'] = self.failure_count.sum().float()
+            logs[f'{self.log_prefix}/joint_tracking_rmse'] = tracking_error.mean()
+            logs[f'{self.log_prefix}/torque_saturation_fraction'] = saturation.mean()
+            logs[f'{self.log_prefix}/predicted_normal_force'] = result['wrenches'][..., 2].mean()
+            if ground is not None:
+                logs[f'{self.log_prefix}/measured_normal_force'] = ground[..., 2].mean()
+            if ground is not None and self.previous_wrench is not None and self._clock % self._env.cfg.decimation == 0:
+                measured = self._actual_wrenches()
+                for foot in range(2):
+                    for axis, label in enumerate(('fx', 'fy', 'fz', 'mx', 'my', 'mz')):
+                        logs[f'{self.log_prefix}/{FEET[foot]}_predicted_{label}'] = self.previous_wrench[:, foot, axis].mean()
+                        logs[f'{self.log_prefix}/{FEET[foot]}_actual_{label}'] = measured[:, foot, axis].mean()
+                logs[f'{self.log_prefix}/contact_wrench_prediction_rmse'] = (measured-self.previous_wrench).square().mean().sqrt()
         self.previous_wrench = result['wrenches'].detach().clone()
         self.previous_point_forces = result['point_forces'].detach().clone()
         if self.cfg.record_diagnostics:
