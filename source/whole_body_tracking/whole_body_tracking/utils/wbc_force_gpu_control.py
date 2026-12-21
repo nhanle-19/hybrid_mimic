@@ -6,10 +6,12 @@ try:
     from .wbc_acc_gpu_control import WBCACCGPUQP
     from .wbc_contact_mapping import decode_force_values, encode_force_values, contact_action_transform, force_action_transform
     from .wbc_contact_mapping import decode_tracking_gain_scales
+    from .wbc_foot_point_tracking import foot_point_tracking_settings, foot_point_tracking_tasks, foot_point_release_tasks
 except ImportError:
     from wbc_acc_gpu_control import WBCACCGPUQP
     from wbc_contact_mapping import decode_force_values, encode_force_values, contact_action_transform, force_action_transform
     from wbc_contact_mapping import decode_tracking_gain_scales
+    from wbc_foot_point_tracking import foot_point_tracking_settings, foot_point_tracking_tasks, foot_point_release_tasks
 
 
 def decode_force_actions(actions, contact_count=2):
@@ -49,7 +51,7 @@ class WBCForceGPUQP(WBCACCGPUQP):
 
 
 class WBCCornerForceGPUQP(WBCACCGPUQP):
-    """Eight NN outputs cap four sole points per foot independently."""
+    """Eight force caps, with optional reference-driven sole-point tracking."""
     action_transform = force_action_transform()
     force_cap_scope = 'per_sole_vertex'
     action_names = tuple(f'{side}_corner_{corner}' for side in ('left', 'right') for corner in range(4))
@@ -57,7 +59,11 @@ class WBCCornerForceGPUQP(WBCACCGPUQP):
     def __init__(self, cfg, *args, **kwargs):
         super().__init__(cfg, *args, **kwargs)
         if cfg.swing_weight != 0:
-            raise ValueError('WBC-FORCE requires swing_weight=0: foot-acceleration objectives are disabled')
+            raise ValueError('WBC-FORCE requires swing_weight=0; use foot_point_* settings for reference-driven Cartesian tracking')
+        self.foot_point_settings = foot_point_tracking_settings(cfg)
+        self.foot_point_tracking_enabled = bool(self.foot_point_settings['foot_point_swing_weight']
+                                               or self.foot_point_settings['foot_point_support_weight']
+                                               or self.foot_point_settings['foot_point_release_z_weight'])
         self.maximum_body_weights = cfg.point_force_max_body_weights
         if not math.isfinite(self.maximum_body_weights) or self.maximum_body_weights <= 0:
             raise ValueError('point_force_max_body_weights must be finite and positive')
@@ -71,6 +77,20 @@ class WBCCornerForceGPUQP(WBCACCGPUQP):
 
     def decode_policy(self, actions):
         return decode_force_actions(actions, 8).reshape(-1, 2, 4), None
+
+    def additional_motion_tasks(self, state, reference):
+        if not self.foot_point_tracking_enabled:
+            return [], {}
+        return foot_point_tracking_tasks(state, reference,
+            self.contact_points(state['q'].device, state['q'].dtype),
+            self.foot_point_settings, self.cfg.ground_height)
+
+    def additional_force_tasks(self, state, reference, gmap):
+        if not self.foot_point_settings['foot_point_release_z_weight']:
+            return []
+        return foot_point_release_tasks(state, reference,
+            self.contact_points(state['q'].device, state['q'].dtype),
+            self.foot_point_settings, self.cfg.ground_height, gmap)
 
 
 class WBCCornerForcePDGPUQP(WBCCornerForceGPUQP):

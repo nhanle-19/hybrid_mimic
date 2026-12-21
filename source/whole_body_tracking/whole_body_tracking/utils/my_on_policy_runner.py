@@ -257,6 +257,15 @@ class MotionOnPolicyRunner(OnPolicyRunner):
 
     def load(self, path: str, load_optimizer: bool = True):
         infos = super().load(path, load_optimizer=load_optimizer)
+        if load_optimizer and getattr(self, 'training_type', None) == 'rl':
+            # RSL-RL restores Adam's rate, but leaves the adaptive scheduler's
+            # scalar at the configured initial rate. Its first update would
+            # overwrite the checkpoint rate, disrupting a continuation.
+            rates = {float(group['lr']) for group in self.alg.optimizer.param_groups}
+            if len(rates) != 1 or not all(0. <= rate < float('inf') for rate in rates):
+                raise ValueError('PPO resume requires one finite nonnegative optimizer learning rate')
+            self.alg.learning_rate = rates.pop()
+            print(f'[RESUME] Restored PPO learning rate: {self.alg.learning_rate:.10g}')
         # Legacy checkpoints store the last completed zero-based iteration.
         # New checkpoints persist this count explicitly, including resumes.
         self._force_sampling_iteration = (infos.get('force_sampling_next_iteration', self.current_learning_iteration+1)

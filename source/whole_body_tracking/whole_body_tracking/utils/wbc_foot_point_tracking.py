@@ -1,0 +1,135 @@
+"""Reference-driven Cartesian sole-point tasks for the corner-cap FORCE QP."""
+import math
+
+import torch
+
+try:
+    from .wbc_acc_contact_policy import FEET
+    from .wbc_acc_torch_model import skew
+except ImportError:
+    from wbc_acc_contact_policy import FEET
+    from wbc_acc_torch_model import skew
+
+
+FOOT_POINT_TRACKING_DEFAULTS = dict(
+    foot_point_swing_weight=0.,
+    foot_point_support_weight=0.,
+    foot_point_release_z_weight=0.,
+    foot_point_position_gain=80.,
+    foot_point_velocity_gain=16.,
+    foot_point_swing_height_low=.005,
+    foot_point_swing_height_high=.02,
+)
+
+
+def foot_point_tracking_settings(cfg):
+    """Validate optional settings; missing fields preserve archived controllers."""
+    settings = {name: getattr(cfg, name, default) for name, default in FOOT_POINT_TRACKING_DEFAULTS.items()}
+    for name, value in settings.items():
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f'{name} must be finite and nonnegative')
+    if settings['foot_point_swing_height_high'] <= settings['foot_point_swing_height_low']:
+        raise ValueError('foot_point_swing_height_high must exceed foot_point_swing_height_low')
+    return settings
+
+
+def sole_point_state(frame, vertices, *, dynamics=False):
+    """World-aligned point kinematics; references need no Jacobians or inertia."""
+    offset = vertices @ frame['rotation'].transpose(-1, -2)
+    omega = frame['velocity'][:, None, 3:].expand_as(offset)
+    result = dict(
+        position=frame['position'][:, None]+offset,
+        velocity=frame['velocity'][:, None, :3]+torch.cross(omega, offset, dim=-1),
+    )
+    if dynamics:
+        result['J'] = frame['J'][:, None, :3]-skew(offset) @ frame['J'][:, None, 3:]
+        result['bias'] = (frame['bias'][:, None, :3]
+            + torch.cross(frame['bias'][:, None, 3:].expand_as(offset), offset, dim=-1)
+            + torch.cross(omega, torch.cross(omega, offset, dim=-1), dim=-1))
+    return result
+
+
+def foot_point_tracking_tasks(state, reference, points, settings, ground_height):
+    """Return soft XYZ acceleration tasks and their pre-solve diagnostics.
+
+    Per-foot costs average four corner residuals. Both support and swing follow
+    the reference position AND velocity, including intentional sliding. Neither
+    the force caps nor actual contact/height can turn off these tasks.
+    """
+    swing_weight = settings['foot_point_swing_weight']
+    support_weight = settings['foot_point_support_weight']
+    release_weight = settings['foot_point_release_z_weight']
+    if not (swing_weight or support_weight or release_weight):
+        return [], {}
+    count = len(state['q'])
+    floor_lift = torch.as_tensor(reference.get('foot_point_floor_lift_m', 0.),
+                                device=points.device, dtype=points.dtype)
+    if floor_lift.ndim > 1 or floor_lift.numel() not in (1, count):
+        raise ValueError('foot_point_floor_lift_m must be scalar or have one value per environment')
+    floor_lift = floor_lift.reshape(-1, 1)
+    low, high = (settings[f'foot_point_swing_height_{key}'] for key in ('low', 'high'))
+    kp, kd = settings['foot_point_position_gain'], settings['foot_point_velocity_gain']
+    tasks, phases, weights, position_errors, velocity_errors, targets = [], [], [], [], [], []
+    for index, foot in enumerate(FEET):
+        actual = sole_point_state(state['frames'][foot], points[index], dynamics=True)
+        desired = sole_point_state(reference['frames'][foot], points[index])
+        # Export-only floor padding is not an intended hover above the ground.
+        # This local tensor is newly constructed; cached reference poses stay intact.
+        desired['position'][..., 2] -= floor_lift
+        clearance = desired['position'][..., 2].amin(-1)-ground_height
+        phase = ((clearance-low)/(high-low)).clamp(0., 1.)
+        phase = phase.square()*(3.-2.*phase)
+        weight = support_weight+(swing_weight-support_weight)*phase
+        position_error = desired['position']-actual['position']
+        velocity_error = desired['velocity']-actual['velocity']
+        acceleration = kp*position_error+kd*velocity_error
+        jacobian, target = actual['J'], acceleration-actual['bias']
+        if release_weight:
+            # Replace ordinary swing Z gradually; retain XY and support Z.
+            # Scale residuals, not their targets alone, to scale squared cost.
+            scale = torch.ones_like(target)
+            scale[..., 2] = (1.-phase).sqrt()[:, None]
+            jacobian = jacobian*scale[..., None]
+            target = target*scale
+        tasks.append((jacobian.reshape(count, 12, -1), target.reshape(count, 12), weight/4.))
+        phases.append(phase)
+        weights.append(weight)
+        position_errors.append(position_error)
+        velocity_errors.append(velocity_error)
+        targets.append(acceleration)
+    return tasks, dict(
+        foot_point_reference_swing=torch.stack(phases, 1),
+        foot_point_tracking_weights=torch.stack(weights, 1),
+        foot_point_release_z_weights=release_weight*torch.stack(phases, 1),
+        foot_point_position_error=torch.stack(position_errors, 1),
+        foot_point_velocity_error=torch.stack(velocity_errors, 1),
+        foot_point_desired_acceleration=torch.stack(targets, 1),
+    )
+
+
+def foot_point_release_tasks(state, reference, points, settings, ground_height, gmap):
+    """Full [qdd, rho] rows for vertical acceleration without own-foot wrench.
+
+    This is a soft counterfactual task. Dynamics and force bounds still include
+    the foot's wrench. It needs no measured contact forces or future labels.
+    """
+    weight = settings['foot_point_release_z_weight']
+    if not weight:
+        return []
+    count, nv, nr = gmap.shape
+    if points.shape[:2] != (2, 4) or nr != 32:
+        raise ValueError('Release Z requires two feet with four sole corners each')
+    # One batched mass solve shared by the two foot tasks.
+    response = torch.linalg.solve(state['M'], gmap)
+    _, diagnostics = foot_point_tracking_tasks(state, reference, points, settings, ground_height)
+    tasks = []
+    for index, foot in enumerate(FEET):
+        actual = sole_point_state(state['frames'][foot], points[index], dynamics=True)
+        jacobian = actual['J'][..., 2, :]
+        force_rows = gmap.new_zeros((count, 4, nr))
+        columns = slice(index*16, (index+1)*16)
+        force_rows[..., columns] = -jacobian @ response[..., columns]
+        target = diagnostics['foot_point_desired_acceleration'][:, index, :, 2]-actual['bias'][..., 2]
+        tasks.append((torch.cat((jacobian, force_rows), -1), target,
+                      weight*diagnostics['foot_point_reference_swing'][:, index]/4.))
+    return tasks

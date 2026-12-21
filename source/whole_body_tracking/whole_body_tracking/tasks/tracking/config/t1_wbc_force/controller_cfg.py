@@ -12,3 +12,10 @@ class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
     # contact_force_max remains the region-total setting for legacy crawl replay.
     point_force_max_body_weights: float = 1.
     swing_weight: float = 0.
+    foot_point_swing_weight: float = 0.
+    foot_point_support_weight: float = 0.
+    foot_point_release_z_weight: float = 0.
+    foot_point_position_gain: float = 80.
+    foot_point_velocity_gain: float = 16.
+    foot_point_swing_height_low: float = .005
+    foot_point_swing_height_high: float = .02

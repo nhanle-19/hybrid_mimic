@@ -176,6 +176,46 @@ class SwingContactForcePenalty(_FixedRateTerm):
         return value
 
 
+class SwingClearancePenalty(_FixedRateTerm):
+    """Opt-in physical clearance deficit, independent of requested kick height.
+
+    Only whole-foot reference swing is eligible. A grounded foot costs one
+    unit at any eligible reference height; partial progress decreases that
+    cost linearly until the lowest actual corner clears the fixed lift goal.
+    Penetration keeps increasing the cost. Export padding affects reference
+    eligibility only. Caps and predicted forces never enter this term; the
+    existing measured swing-load penalty remains responsible for unloading.
+    """
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        for name in ('swing_clearance', 'lift_clearance'):
+            value = cfg.params.get(name, .005)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{name} must be finite and positive')
+        reference, self.body_ids, self.ground_height = _reference_clearance(env)
+        if reference.shape[-1] != 8:
+            raise ValueError('Swing clearance reward requires four sole corners per foot')
+        self.swing = (reference.reshape(-1, 2, 4) >= cfg.params.get('swing_clearance', .005)).all(-1)
+        self.target = cfg.params.get('lift_clearance', .005)
+        self.points = sole_vertices(reference.device, reference.dtype)
+
+    def __call__(self, env, command_name='motion', swing_clearance=.005, lift_clearance=.005):
+        data = self.command.robot.data
+        position = data.body_link_pos_w[:, self.body_ids]-env.scene.env_origins[:, None]
+        rotation = rotation_xyzw(data.body_link_quat_w[:, self.body_ids][..., [1, 2, 3, 0]])
+        offset = self.points.to(position)@rotation.transpose(-1, -2)
+        actual = (position[..., None, 2]+offset[..., 2]-self.ground_height).amin(-1)
+        swing = self.swing[self.command.time_steps]
+        deficit = ((self.target-actual)/self.target).clamp_min(0.)
+        value = torch.where(swing, deficit, 0.).sum(-1)*self.scale
+        metrics = _metrics(env)
+        for i, side in enumerate(('left', 'right')):
+            metrics.mean(f'Contact/{side}_swing_clearance_goal_percent',
+                         100.*(actual[:, i] >= self.target), swing[:, i])
+        metrics.mean('Reward/swing_clearance_points_per_step', value*env.step_dt*self.cfg.weight)
+        return value
+
+
 class MotionCompletionReward(_FixedRateTerm):
     """Credit new frames; report completion separately from lift/tracking success."""
     def __init__(self, cfg, env):

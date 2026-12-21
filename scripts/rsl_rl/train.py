@@ -307,7 +307,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         elif hasattr(env_cfg, 'force_reward_rate'):
             print(f'[FORCE rewards] fixed running rate={env_cfg.force_reward_rate:.8g} points/s; '
                   'independent of clip length; failure weight is a fraction of full-clip alive reward', flush=True)
-        for name in ('sole_point_tracking', 'grounded_corner_velocity', 'com_tracking', 'swing_force',
+        for name in ('sole_point_tracking', 'grounded_corner_velocity', 'com_tracking', 'swing_force', 'swing_clearance',
                      'false_zero', 'failure_termination'):
             term = getattr(env_cfg.rewards, name, None)
             if term is not None:

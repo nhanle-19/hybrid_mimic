@@ -43,12 +43,23 @@ def main():
     parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none')
     parser.add_argument('--posture_kp', type=float, help='Evaluation-only posture position gain.')
     parser.add_argument('--posture_kd', type=float, help='Evaluation-only posture velocity gain.')
+    point_options = ('foot_point_swing_weight', 'foot_point_support_weight', 'foot_point_release_z_weight',
+                     'foot_point_position_gain', 'foot_point_velocity_gain',
+                     'foot_point_swing_height_low', 'foot_point_swing_height_high')
+    for option in point_options:
+        parser.add_argument('--'+option, type=float, help='Evaluation-only Cartesian sole tracking override.')
     parser.add_argument('--manual_labels_root', type=Path, help='Replay <root>/<motion>/annotations.npz instead of the policy.')
     args = parser.parse_args()
     overrides = {key: value for key, value in (
         ('posture_position_gain', args.posture_kp), ('posture_velocity_gain', args.posture_kd)) if value is not None}
     if any(not math.isfinite(value) or value <= 0 for value in overrides.values()):
         parser.error('Posture gains must be finite and positive')
+    point_overrides = {name: getattr(args, name) for name in point_options if getattr(args, name) is not None}
+    if point_overrides and 'LEGACY' in args.task:
+        parser.error('Sole-point tracking requires the eight-corner FORCE controller')
+    if any(not math.isfinite(value) or value < 0 for value in point_overrides.values()):
+        parser.error('Sole-point settings must be finite and nonnegative')
+    overrides.update(point_overrides)
     experiment = experiments[args.task]
     checkpoint_root = ROOT/'logs'/('history' if args.history else 'rsl_rl')/experiment
     checkpoint = (args.checkpoint or newest_checkpoint(checkpoint_root)).resolve()
@@ -73,7 +84,7 @@ def main():
                '--output', str(output), '--device', args.device, '--headless']
         if args.state_noise != 'none':
             cmd.extend(['--state_noise', args.state_noise])
-        for flag in ('posture_kp', 'posture_kd'):
+        for flag in ('posture_kp', 'posture_kd', *point_options):
             if getattr(args, flag) is not None:
                 cmd.extend(['--'+flag, str(getattr(args, flag))])
         manual_hash = None

@@ -72,6 +72,14 @@ class WBCForceAction(WBCACCGPUAction):
         # COM, momentum and task feedback must not mix noisy and true states.
         return self.dynamics.state(q, v)
 
+    def _reference_states(self):
+        super()._reference_states()
+        if self.solver.foot_point_tracking_enabled:
+            motion = self._env.command_manager.get_term('motion').motion
+            floor_lift = getattr(motion, 'clip_floor_lift_m', None)
+            if floor_lift is not None:
+                self.references['foot_point_floor_lift_m'] = floor_lift[motion.frame_clip_ids].to(self.references['q'])
+
     def _states(self):
         state = super()._states()
         if self.cfg.domain_randomization and (self.cfg.record_diagnostics or not self.validated):

@@ -2,7 +2,8 @@
 
 Two Booster T1 tasks learn reference-conditioned settings for a whole-body QP
 controller. WBC-ACC learns force caps and foot-acceleration tracking weights;
-WBC-FORCE learns force caps and posture gains and removes the foot-acceleration objectives.
+WBC-FORCE learns force caps and optional posture gains. Direct foot tracking is
+disabled by default; reference-driven Cartesian sole-point tracking is opt-in.
 
 | Use | Task |
 | --- | --- |
@@ -334,15 +335,90 @@ floor-height contact test. The QP distributes force among the four corners,
 subject to their independent caps; unused capacity at one corner cannot be
 borrowed by another.
 Friction, dynamics, and torque limits still apply.
-Momentum, posture, and pelvis tracking remain; foot-acceleration objectives
-are absent. ACC, AUTHORITY, and the separate manual crawl controller retain
+Momentum, posture, and pelvis tracking remain; direct foot-motion objectives
+are disabled by default. ACC, AUTHORITY, and the separate manual crawl controller retain
 their existing contact handling.
+
+Eight-corner FORCE supports an **opt-in four-corner XYZ tracking objective**
+in addition to joint posture and pelvis tracking. Each corner requests
+`a_target = Kp * (p_ref - p_actual) + Kd * (v_ref - v_actual)` in the shared
+world/ground frame. The QP minimizes the corner acceleration residuals,
+averaged over the four points of each foot. This tracks orientation through
+the corner geometry as well as position. Support follows reference position
+and velocity, including sliding; it does not pin XY or force zero velocity.
+Enabling this task requires foot positions registered to the reference frame;
+it intentionally responds to global position errors that the original
+relative-COM feedback ignores.
+
+The controller fields below live under `env.actions.wbc_force.controller` in
+Hydra overrides. Weights default to zero, preserving existing checkpoints.
+
+| Field | Default | Meaning |
+| --- | ---: | --- |
+| `foot_point_swing_weight` | 0 | Cartesian task weight during reference swing |
+| `foot_point_support_weight` | 0 | Cartesian task weight during reference support |
+| `foot_point_release_z_weight` | 0 | Experimental replacement swing-Z cost, excluding own planned foot wrench |
+| `foot_point_position_gain` | 80 | XYZ position feedback gain, s^-2 |
+| `foot_point_velocity_gain` | 16 | XYZ velocity feedback gain, s^-1 |
+| `foot_point_swing_height_low` | 0.005 | Start of support-to-swing blend, m |
+| `foot_point_swing_height_high` | 0.020 | Full swing weight clearance, m |
+
+A smoothstep blend uses the **lowest reference sole corner** between those
+clearances. Policy caps, actual load, and actual foot height do not select or
+disable the task. Recorded per-clip export floor padding is subtracted from
+the new point targets before computing clearance; reference poses, joint
+targets, and motion timing are unchanged. The existing legacy `swing_weight`
+must remain zero because it selects a different, cap-dependent task.
+
+With `foot_point_release_z_weight > 0`, swing Z uses
+`Jz * (qdd - M^-1 * G_foot * rho_foot) + bias_z` for its acceleration residual.
+This evaluates the acceleration after removing that foot's planned wrench while
+retaining the solved joint torques and other foot's wrench. The same reference
+position/velocity PD target is used. Ordinary Z fades by `1 - swing_blend` and
+release Z fades in by `swing_blend`; ordinary XY remains. The term does not
+require measured ground forces, force the foot's Fz to zero, change the COM
+target, or impose a release delay. It uses the current reference clearance, with
+no whole-clip event labels. Zero preserves the previous controller exactly.
+
+`scripts/train_force_release_z.sh` prepares a **fresh, experimental 200-iteration
+pilot** on the unchanged 30-motion set, with 512 environments, point XY weight 10,
+support weight 1, release Z weight 10, zero torque smoothing, and swing-clearance
+reward weight -0.1. It selects FORCE explicitly and W&B project `hybrid_mimic`.
+Two-iteration smoke runs verify integration, not learning quality. The latest
+unchanged policy regresses on side-step/turn rollouts with this generalized
+release objective; the earlier successful side-step prototype also changed COM,
+support capacity and timing. Do not interpret this launcher as a validated
+improvement or as that entire prototype.
+
+```bash
+conda activate hybridmimic
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_release_z.sh
+```
+
+The launcher sets writable cache paths and uses an existing W&B login/API-key
+environment. Use `--dry-run` to inspect it, or trailing Hydra arguments to
+explicitly resume a checkpoint or adjust the budget. `FORCE_MOTION_DIR` chooses
+a separate repaired reference directory. A running trainer retains its loaded
+motion library; changing files does not update that process.
+
+For later comparisons, both `scripts/rsl_rl/eval_force_contacts.py` and
+`scripts/eval_force_motion_suite.py` accept the fields above as `--` flags.
+For example, `--foot_point_swing_weight 10 --foot_point_support_weight 1`
+enables both phases; these are **untuned example weights**, not a validated
+lift improvement. The evaluator restores saved settings and explicitly records
+any override. The suite rejects reuse of results with different overrides.
+Diagnostics include `foot_point_reference_swing`, `foot_point_tracking_weights`,
+per-corner position/velocity errors, and desired accelerations. When step
+logging is enabled, `WBCForce/foot_point_position_rmse` and
+`WBCForce/foot_point_velocity_rmse` report Cartesian errors. Numerical tests
+cover the implementation; physics performance evaluation is deferred.
 
 Start a **fresh run**: older two-output FORCE checkpoints and manual tables
 are incompatible. Nominal posture gains are **225/30**, with learned adjustments
 described below. Swing and false-zero
-rewards now evaluate each reference corner separately; reference geometry
-still supplies only reward weights and never gates the QP.
+rewards now evaluate each reference corner separately. Reference geometry never
+gates QP force availability; it also blends tracking weights when the optional
+Cartesian sole task is enabled.
 
 Recorded two-foot FORCE training and replay results below used the former
 geometry gate. They are historical evidence and do not validate the current
@@ -565,6 +641,95 @@ can qualify; zero-cap rates remain separate contact-policy diagnostics. The
 tracking gate checks position, not joint angles or velocity tracking. The
 thresholds are configurable in `env.rewards.motion_completion.params`.
 These criteria change reporting, not rewards, termination or adaptive sampling.
+
+The December 20 FORCE clearance pilot did **not** establish a useful path to
+80% lift. Two matched 200-update, 512-environment continuations (seed 42) were
+evaluated on five fixed trained clips. Macro physical lift was 17.28% for the
+control and 19.74% with clearance, versus 19.09% for archived December 9.
+Shallow-lift coverage rose only from 3.78% to 4.60%. Completion improved from
+3/5 to 4/5, preserving the long kick that the control lost; December 9 also
+completed 4/5. Common-prefix foot-position RMSE worsened by more than 10% on
+front kick and left turn. This failed the predeclared +5 percentage-point
+overall/shallow-lift gates and tracking-preservation gate. Do not scale this
+reward-only continuation based on these results. The pilot used one training
+seed and a smaller batch than December 9 (512 versus 2,048 environments), so
+it is a screening result, not proof of an ultimate performance ceiling.
+Artifacts and the fixed decision criteria are in
+`outputs/diagnostics/force/2026-12-20_lift_pilot/`.
+
+The follow-up manual side-step test also did not establish an 80% teacher
+trajectory. It screened 384 cap-label rollouts (including controls/repeats),
+then independently replayed the selected eight-corner tables. Completed manual
+replays reached 21.84–22.33% physical lift and 5.63–6.34% shallow lift, versus
+18.45% and 1.41% for the archived policy on this clip. The direct-release table
+fell at 0.84 seconds: all left caps and predicted left force were zero, but
+measured left load averaged 60.5 N. There were no QP failures in that replay.
+An additional 64-case diagnostic tested delayed release, COM-target shifts,
+manual support anchors, and their combinations; none reached the goal.
+The modified-target cases are explicitly labeled and do not change production
+settings. Results, editable CSV labels, and replay traces are under
+`outputs/diagnostics/force/2026-12-20_manual_side_step/`. These bounded negative
+results are not a proof of infeasibility or successful training demonstrations.
+
+Further manual refinement screened another 128 label rollouts, followed by
+64 matched QP cases. A fresh replay reached 22.33% physical lift and 6.34%
+shallow lift, still near the preceding plateau. With the identical raw labels,
+raising the vertical momentum weight tenfold reduced lift to 20.39% and
+increased world sole RMSE from 4.31 to 11.39 cm. Adding stance sole-Z tracking
+to that variant terminated on orientation at frame 135/322. All three replays
+had zero QP failures. Frozen-state diagnosis reproduced recorded torques within
+0.00003 Nm: at one falling state, requested vertical support was 463 N but the
+QP selected 186 N. Tenfold actuator limits did not change that deficit;
+vertical-priority changes increased predicted support while worsening other
+balance demands. The same QP assigned support force while predicting upward
+acceleration at all support sole corners. These results identify objective
+conflicts and contact-model consistency as concrete concerns, without proving
+that the 80% goal is infeasible. The tested soft-objective changes are not a
+validated fix. Production QP defaults remain unchanged. Results, controller
+provenance, and independently checked replay traces are in
+`outputs/diagnostics/force/2026-12-20_manual_qp_tuning/`. Isaac Sim again exited
+with a cleanup SIGSEGV after saving the complete diagnostic artifacts.
+
+To reproduce the controlled FORCE lift experiment from December 9, use
+`scripts/train_force_lift_ablation.sh`. Both variants resume
+`logs/rsl_rl/force/2026-12-09_04-36-18_force_fixed_pd/model_6000.pt` on the same
+30-motion library, with the original FORCE rewards and 576-input policy.
+They explicitly retain equal clip selection, disable the later mean
+regularizer, and restore the December 9 training controller settings
+(torque smoothing `0`, torso-height guard `0.25 m`). The earlier `0.02`
+smoothing showcase was an evaluation override, not that run's training setting.
+The ordinary showcase launcher instead switches to length-weighted sampling,
+so it is not the launcher for this comparison.
+
+The only reward difference is `swing_clearance`: disabled in `baseline` and
+weight `-0.1` in `clearance`. During whole-foot reference swing, a foot on the
+floor costs 10% of the alive reward, whether the reference asks for a small
+lift or a high kick. This deficit decreases linearly to zero when the lowest
+actual sole corner reaches 5 mm; penetration continues increasing the cost.
+Intentional toe/heel support is exempt. Existing physical swing-load and full
+sole-position tracking penalties still enforce unloading and motion fidelity.
+This is an opt-in hypothesis test, not a demonstrated 80% lift result.
+
+```bash
+conda activate hybridmimic
+wandb login  # Or use an existing WANDB_API_KEY in the environment.
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_lift_ablation.sh baseline
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_lift_ablation.sh clearance
+```
+
+Run from the repository root. The launcher sets writable Warp/cache paths and
+uses `--device cuda:0`, W&B project `hybrid_mimic`, 512 environments, and
+**200 additional PPO updates** per continuation, saving every 100 updates.
+Trailing arguments override these budgets. `baseline --dry-run` or
+`clearance --dry-run` prints the exact command without training. Both runs
+load the same policy, critic, normalization and optimizer checkpoint. The motion
+runner also restores PPO's adaptive learning-rate scalar from the loaded
+optimizer; otherwise RSL-RL starts that scalar at the configured initial rate
+and overwrites the resumed optimizer rate on its first update. The control
+distinguishes continued training from the added reward's effect.
+Compare physical lift (clearance **and** measured unloading), completion,
+tracking, and shallow-lift performance separately. `swing_clearance_goal_percent`
+logs clearance alone and must not be reported as physical lift success.
 
 Full-motion and suffix completion are printed separately from success. Success
 denominators include failed attempts whose reference interval requests swing,

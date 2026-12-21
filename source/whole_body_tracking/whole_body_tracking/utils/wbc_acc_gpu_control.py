@@ -144,6 +144,13 @@ class WBCACCGPUQP:
     def extra_wrench_constraints(self, state, points, rays, enabled, nv, actions):
         return None
 
+    def additional_motion_tasks(self, state, reference):
+        return [], {}
+
+    def additional_force_tasks(self, state, reference, gmap):
+        """Optional soft tasks coupling acceleration and physical force rays."""
+        return []
+
     def solve(self, state, reference, actions, masks, limits, external=None, *, contact_geometry=None,
               previous_torque=None, torque_history_valid=None):
         """Solve with optional previous total commands in model joint order.
@@ -184,8 +191,11 @@ class WBCACCGPUQP:
         point_masks = masks & ((activation > 0) if activation.ndim == 3 else (activation > 0)[:, :, None])
         gains = self.posture_gains(actions)
         rate, tasks = reference_tasks(state, reference, actions, self.cfg, point_masks.any(-1), gains)
+        extra_tasks, task_diagnostics = self.additional_motion_tasks(state, reference)
+        tasks.extend(extra_tasks)
         result = self._solve_fixed(state, rate, tasks, limits, external, weights, activation, point_masks,
                                    reference, actions, contact_geometry, previous_torque, torque_history_valid)
+        result.update(task_diagnostics)
         result.update(desired_rate=rate, activation=activation, available=point_masks,
                       normal_force_limits=self.force_capacities(state, activation))
         if weights is not None:
@@ -283,6 +293,10 @@ class WBCACCGPUQP:
             linear += mv(j.transpose(-1, -2), weight*(frame['bias']-target_acceleration))
         for jacobian, target, weight in tasks:
             j = torch.cat((jacobian, zeros(n, jacobian.shape[1], nr)), -1)
+            weight = torch.as_tensor(weight, device=s['M'].device, dtype=s['M'].dtype).expand(n)
+            hessian += weight[:, None, None]*(j.transpose(-1, -2)@j)
+            linear -= weight[:, None]*mv(j.transpose(-1, -2), target)
+        for j, target, weight in self.additional_force_tasks(s, ref, gmap):
             weight = torch.as_tensor(weight, device=s['M'].device, dtype=s['M'].dtype).expand(n)
             hessian += weight[:, None, None]*(j.transpose(-1, -2)@j)
             linear -= weight[:, None]*mv(j.transpose(-1, -2), target)

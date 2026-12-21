@@ -10,6 +10,7 @@ from .motion import WBCForceTrainingMotion
 from whole_body_tracking.utils.force_sampling import ForceSamplingCfg
 from .reward_terms import (
     MotionCompletionReward, FailureTerminationPenalty, SwingForcePenalty, SwingContactForcePenalty,
+    SwingClearancePenalty,
     ForceActionChangePenalty, FootCapConsistencyPenalty, FalseZeroPenalty, SupportDeficitPenalty,
     GroundedCornerVelocityPenalty,
     SolePointTrackingPenalty, COMTrackingPenalty, TrackingGainDeviationPenalty, reference_motion_complete,
@@ -43,6 +44,11 @@ class WBCForceRewardsCfg:
     # unbounded above: neither small loads nor large impacts hit a flat region.
     swing_contact_force = RewardTermCfg(func=SwingContactForcePenalty, weight=-.5,
                                        params={'swing_clearance': .005})
+    # Optional controlled FORCE experiment. Zero weight keeps ordinary FORCE
+    # unchanged; enable explicitly to value shallow and large missed lifts
+    # equally. Full sole-position tracking still requests the complete motion.
+    swing_clearance = RewardTermCfg(func=SwingClearancePenalty, weight=0.,
+                                   params={'swing_clearance': .005, 'lift_clearance': .005})
     # Allow faster cap adjustment while squared changes discourage large jumps.
     action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.1)
     # A maximum flat-foot split costs 2% of frame progress per foot. Reference

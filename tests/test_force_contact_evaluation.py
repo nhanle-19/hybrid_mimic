@@ -103,7 +103,12 @@ def test_newest_checkpoint_uses_run_and_iteration_not_download_time(tmp_path):
     assert suite.newest_checkpoint(tmp_path) == newer/'model_4999.pt'
 
 
-def test_gain_override_is_forwarded_and_old_gain_results_are_not_reused(tmp_path, monkeypatch):
+@pytest.mark.parametrize('point_settings', [{}, {
+    'foot_point_swing_weight': 10., 'foot_point_support_weight': 1.,
+    'foot_point_position_gain': 100., 'foot_point_velocity_gain': 20.,
+    'foot_point_swing_height_low': .003, 'foot_point_swing_height_high': .015,
+}])
+def test_gain_override_is_forwarded_and_old_gain_results_are_not_reused(tmp_path, monkeypatch, point_settings):
     suite = load('eval_force_motion_suite')
     checkpoint = tmp_path/'model_4999.pt'
     checkpoint.write_bytes(b'checkpoint')
@@ -115,6 +120,8 @@ def test_gain_override_is_forwarded_and_old_gain_results_are_not_reused(tmp_path
     output = tmp_path/'results'
     arguments = ['suite', '--checkpoint', str(checkpoint), '--motions', str(motions),
                  '--output', str(output), '--posture_kp', '3200', '--posture_kd', '80']
+    for name, value in point_settings.items():
+        arguments.extend(['--'+name, str(value)])
     monkeypatch.setattr(sys, 'argv', arguments)
     calls = []
 
@@ -127,15 +134,17 @@ def test_gain_override_is_forwarded_and_old_gain_results_are_not_reused(tmp_path
                 'task': 'Tracking-WBC-FORCE-T1-v0',
                 'checkpoint_sha256': hashlib.sha256(b'checkpoint').hexdigest(), 'motion_sha256': digest,
                 'qp_contact_model': 'sole_midpoint',
-                'controller_overrides': {'posture_position_gain': 3200., 'posture_velocity_gain': 80.}}))
+                'controller_overrides': {'posture_position_gain': 3200., 'posture_velocity_gain': 80., **point_settings}}))
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(suite.subprocess, 'run', run)
     suite.main()
     assert calls[0][calls[0].index('--posture_kp')+1] == '3200.0'
     assert calls[0][calls[0].index('--posture_kd')+1] == '80.0'
+    for name, value in point_settings.items():
+        assert float(calls[0][calls[0].index('--'+name)+1]) == value
     assert json.loads((output/'suite.json').read_text())['controller_overrides'] == {
-        'posture_position_gain': 3200., 'posture_velocity_gain': 80.}
+        'posture_position_gain': 3200., 'posture_velocity_gain': 80., **point_settings}
     assert json.loads((output/'suite.json').read_text())['qp_contact_model'] == 'sole_corners'
     calls.clear()
     monkeypatch.setattr(sys, 'argv', arguments[:arguments.index('--posture_kp')]+['--skip_existing'])

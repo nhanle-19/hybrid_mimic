@@ -260,6 +260,9 @@ class WBCACCGPUAction(WBCACCAction):
             logs[f'{self.log_prefix}/joint_tracking_rmse'] = tracking_error.mean()
             logs[f'{self.log_prefix}/torque_saturation_fraction'] = saturation.mean()
             logs[f'{self.log_prefix}/predicted_normal_force'] = result['wrenches'][..., 2].mean()
+            if 'foot_point_position_error' in result:
+                logs[f'{self.log_prefix}/foot_point_position_rmse'] = result['foot_point_position_error'].square().sum(-1).mean().sqrt()
+                logs[f'{self.log_prefix}/foot_point_velocity_rmse'] = result['foot_point_velocity_error'].square().sum(-1).mean().sqrt()
             if ground is not None:
                 logs[f'{self.log_prefix}/measured_normal_force'] = ground[..., 2].mean()
             if ground is not None and self.previous_wrench is not None and self._clock % self._env.cfg.decimation == 0:
@@ -288,6 +291,8 @@ class WBCACCGPUAction(WBCACCAction):
                                             torque_history_valid=smoothing['torque_history_valid'])
             for key in ('contact_weights', 'contact_authority', 'wrench_limits', 'posture_gains',
                         'desired_rate', 'rate',
+                        'foot_point_reference_swing', 'foot_point_tracking_weights', 'foot_point_release_z_weights',
+                        'foot_point_position_error', 'foot_point_velocity_error', 'foot_point_desired_acceleration',
                         'solver_converged', 'solver_optimality_residual', 'solver_complementarity'):
                 if key in result:
                     self.last_prediction[key] = result[key]

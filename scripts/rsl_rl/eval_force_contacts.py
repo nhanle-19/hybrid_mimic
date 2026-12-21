@@ -41,6 +41,16 @@ parser.add_argument('--pelvis_weight', type=float,
                     help='Evaluation-only pelvis-orientation objective weight; 0 removes the task.')
 parser.add_argument('--torque_smoothing_weight', type=float,
                     help='QP total-joint-torque change cost weight per update; 0 disables.')
+for option, description in (
+    ('foot_point_swing_weight', 'Four-corner XYZ tracking weight during reference swing (0 disables swing tracking).'),
+    ('foot_point_support_weight', 'Four-corner XYZ tracking weight during reference support; tracks reference sliding.'),
+    ('foot_point_release_z_weight', 'Experimental swing Z weight after removing own planned foot wrench (0 disables).'),
+    ('foot_point_position_gain', 'Sole-point Cartesian position feedback gain.'),
+    ('foot_point_velocity_gain', 'Sole-point Cartesian velocity feedback gain.'),
+    ('foot_point_swing_height_low', 'Reference minimum-corner clearance where the support-to-swing blend starts, in meters.'),
+    ('foot_point_swing_height_high', 'Reference minimum-corner clearance where the swing weight is fully active, in meters.'),
+):
+    parser.add_argument('--'+option, type=float, help='Evaluation-only override: '+description)
 parser.add_argument('--momentum_rate_feedforward', type=float, default=0.,
                     help='Evaluation-only scale for clip-local reference momentum-rate feedforward (0 disables, 1 is full).')
 parser.add_argument('--momentum_tilt_gain', type=float, default=0.,
@@ -82,6 +92,13 @@ feedback_overrides = {key: value for key, value in (
 if any(not math.isfinite(value) or value < 0 for value in feedback_overrides.values()):
     parser.error('COM-position gains, pelvis and torque-smoothing weights must be finite and nonnegative')
 controller_overrides.update(feedback_overrides)
+point_overrides = {name: value for name, value in vars(args).items()
+                   if name.startswith('foot_point_') and value is not None}
+if point_overrides and 'LEGACY' in args.task:
+    parser.error('Sole-point tracking requires the eight-corner FORCE controller')
+if any(not math.isfinite(value) or value < 0 for value in point_overrides.values()):
+    parser.error('Sole-point tracking weights, gains, and clearance thresholds must be finite and nonnegative')
+controller_overrides.update(point_overrides)
 if not math.isfinite(args.momentum_rate_feedforward) or args.momentum_rate_feedforward < 0:
     parser.error('Momentum-rate feedforward scale must be finite and nonnegative')
 if not math.isfinite(args.momentum_tilt_gain) or args.momentum_tilt_gain < 0:
@@ -350,11 +367,25 @@ def configure_checkpoint_feedback(controller, saved_controller):
     if hasattr(controller, 'relative_com_position_gain') or 'relative_com_position_gain' in saved_controller:
         saved_controller.setdefault('relative_com_position_gain', 0.)
         names.append('relative_com_position_gain')
+    # Older checkpoints have no Cartesian sole task. Restore zero weights,
+    # rather than silently adding a new objective during historical replay.
+    for name, default in (
+        ('foot_point_swing_weight', 0.), ('foot_point_support_weight', 0.),
+        ('foot_point_release_z_weight', 0.),
+        ('foot_point_position_gain', 80.), ('foot_point_velocity_gain', 16.),
+        ('foot_point_swing_height_low', .005), ('foot_point_swing_height_high', .02),
+    ):
+        if hasattr(controller, name) or name in saved_controller:
+            saved_controller.setdefault(name, default)
+            names.append(name)
     for name in names:
         value = saved_controller[name]
         if not math.isfinite(value) or value < 0:
             raise ValueError(f'Invalid training controller setting: {name}={value}')
         setattr(controller, name, value)
+    if ('foot_point_swing_height_low' in saved_controller and 'foot_point_swing_height_high' in saved_controller
+            and saved_controller['foot_point_swing_height_high'] <= saved_controller['foot_point_swing_height_low']):
+        raise ValueError('Training foot-point swing height high must exceed low')
 
 
 def configure_checkpoint_height_termination(cfg, saved):
