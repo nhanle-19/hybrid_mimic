@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Experimental release-aware swing Z. Run after conda activate hybridmimic.
+# Short pilot using the shared release-aware QP defaults.
+# Run after conda activate hybridmimic.
 # Usage: bash scripts/train_force_release_z.sh [--dry-run] [train.py overrides]
 set -euo pipefail
 
@@ -29,10 +30,6 @@ FORCE_RELEASE_COMMAND=(
   env.force_reward_rate=2.5
   env.force_sampling.enabled=true
   env.force_sampling.length_weighted_after_iterations=3000
-  env.actions.wbc_force.controller.torque_smoothing_weight=0.0
-  env.actions.wbc_force.controller.foot_point_swing_weight=10.0
-  env.actions.wbc_force.controller.foot_point_support_weight=1.0
-  env.actions.wbc_force.controller.foot_point_release_z_weight=10.0
   env.rewards.swing_clearance.weight=-0.1
   "$@"
 )

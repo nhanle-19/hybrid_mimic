@@ -11,6 +11,8 @@ except ImportError:
     from wbc_acc_torch_model import skew
 
 
+# Compatibility fallbacks for configurations predating these fields. Current
+# training weights are declared by the shared FORCE/FORCE2 controller config.
 FOOT_POINT_TRACKING_DEFAULTS = dict(
     foot_point_swing_weight=0.,
     foot_point_support_weight=0.,

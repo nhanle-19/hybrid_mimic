@@ -2,8 +2,8 @@
 
 Two Booster T1 tasks learn reference-conditioned settings for a whole-body QP
 controller. WBC-ACC learns force caps and foot-acceleration tracking weights;
-WBC-FORCE learns force caps and optional posture gains. Direct foot tracking is
-disabled by default; reference-driven Cartesian sole-point tracking is opt-in.
+WBC-FORCE learns force caps and optional posture gains. Current FORCE/FORCE2
+defaults enable reference-driven sole-point tracking with release-aware swing Z.
 
 | Use | Task |
 | --- | --- |
@@ -20,7 +20,7 @@ The default baseline means `Tracking-Flat-T1-v0`; see
 [flat baseline training](#train-the-flat-beyondmimic-baseline). Always specify
 `--task` to select it. The script's current CLI default is
 `Tracking-WBC-FORCE-T1-v0`: full domain randomization,
-sole-point/COM tracking, and ten policy outputs (eight caps plus posture Kp/Kd).
+sole-point/COM tracking, and eight force-cap outputs with fixed posture Kp/Kd.
 With `hybridmimic` active, `bash scripts/train_force.sh` starts a fresh run on
 the normal retargeted motions in `retargeted_motion/training_list/` and saves
 checkpoints to `logs/rsl_rl/force/`. `--task` can be omitted when calling
@@ -335,29 +335,34 @@ floor-height contact test. The QP distributes force among the four corners,
 subject to their independent caps; unused capacity at one corner cannot be
 borrowed by another.
 Friction, dynamics, and torque limits still apply.
-Momentum, posture, and pelvis tracking remain; direct foot-motion objectives
-are disabled by default. ACC, AUTHORITY, and the separate manual crawl controller retain
-their existing contact handling.
+Momentum, posture, and pelvis tracking remain alongside default Cartesian foot
+tracking. ACC, AUTHORITY, and the separate manual crawl controller retain their
+existing contact handling.
 
-Eight-corner FORCE supports an **opt-in four-corner XYZ tracking objective**
-in addition to joint posture and pelvis tracking. Each corner requests
+Current FORCE/FORCE2, including `Tracking-WBC-FORCE2-T1-v1`, enables
+**four-corner tracking with release-aware swing Z by default** in addition to
+joint posture and pelvis tracking. Each corner requests
 `a_target = Kp * (p_ref - p_actual) + Kd * (v_ref - v_actual)` in the shared
 world/ground frame. The QP minimizes the corner acceleration residuals,
 averaged over the four points of each foot. This tracks orientation through
 the corner geometry as well as position. Support follows reference position
 and velocity, including sliding; it does not pin XY or force zero velocity.
-Enabling this task requires foot positions registered to the reference frame;
+This task requires foot positions registered to the reference frame;
 it intentionally responds to global position errors that the original
 relative-COM feedback ignores.
 
 The controller fields below live under `env.actions.wbc_force.controller` in
-Hydra overrides. Weights default to zero, preserving existing checkpoints.
+Hydra overrides. These defaults apply to new launches through `train.py` and
+the FORCE/FORCE2 shell launchers. No separate release-Z flag or launcher is
+required. Fixed posture gains remain the default. Archived checkpoint evaluation
+restores recorded settings, with zero tracking weights for missing old fields.
 
 | Field | Default | Meaning |
 | --- | ---: | --- |
-| `foot_point_swing_weight` | 0 | Cartesian task weight during reference swing |
-| `foot_point_support_weight` | 0 | Cartesian task weight during reference support |
-| `foot_point_release_z_weight` | 0 | Experimental replacement swing-Z cost, excluding own planned foot wrench |
+| `foot_point_swing_weight` | 10 | Cartesian XY task weight during reference swing |
+| `foot_point_support_weight` | 1 | Cartesian task weight during reference support |
+| `foot_point_release_z_weight` | 10 | Replacement swing-Z cost, excluding own planned foot wrench |
+| `torque_smoothing_weight` | 0 | Optional cost on changes in the complete joint torque command |
 | `foot_point_position_gain` | 80 | XYZ position feedback gain, s^-2 |
 | `foot_point_velocity_gain` | 16 | XYZ velocity feedback gain, s^-1 |
 | `foot_point_swing_height_low` | 0.005 | Start of support-to-swing blend, m |
@@ -378,12 +383,16 @@ position/velocity PD target is used. Ordinary Z fades by `1 - swing_blend` and
 release Z fades in by `swing_blend`; ordinary XY remains. The term does not
 require measured ground forces, force the foot's Fz to zero, change the COM
 target, or impose a release delay. It uses the current reference clearance, with
-no whole-clip event labels. Zero preserves the previous controller exactly.
+no whole-clip event labels. Setting only the release weight to zero restores
+ordinary Z tracking. Setting all three foot-point weights to zero disables the
+Cartesian tracking tasks for an explicit ablation.
 
-`scripts/train_force_release_z.sh` prepares a **fresh, experimental 200-iteration
-pilot** on the unchanged 30-motion set, with 512 environments, point XY weight 10,
-support weight 1, release Z weight 10, zero torque smoothing, and swing-clearance
-reward weight -0.1. It selects FORCE explicitly and W&B project `hybrid_mimic`.
+`scripts/train_force_release_z.sh` prepares a **fresh 200-iteration pilot** on
+the unchanged 30-motion set, with 512 environments and the shared controller
+defaults above. It additionally sets swing-clearance reward weight -0.1; that
+reward override is specific to this pilot. It selects FORCE explicitly and W&B
+project `hybrid_mimic`. The regular FORCE2-v1 command uses its own reward settings
+and inherits the same controller defaults without extra overrides.
 Two-iteration smoke runs verify integration, not learning quality. The latest
 unchanged policy regresses on side-step/turn rollouts with this generalized
 release objective; the earlier successful side-step prototype also changed COM,
@@ -403,15 +412,17 @@ motion library; changing files does not update that process.
 
 For later comparisons, both `scripts/rsl_rl/eval_force_contacts.py` and
 `scripts/eval_force_motion_suite.py` accept the fields above as `--` flags.
-For example, `--foot_point_swing_weight 10 --foot_point_support_weight 1`
-enables both phases; these are **untuned example weights**, not a validated
-lift improvement. The evaluator restores saved settings and explicitly records
-any override. The suite rejects reuse of results with different overrides.
+For example, `--foot_point_swing_weight 10 --foot_point_support_weight 1
+--foot_point_release_z_weight 10 --torque_smoothing_weight 0` applies the current
+controller settings to an archived checkpoint for an explicit intervention.
+Without overrides, the evaluator restores saved settings. It records all
+overrides, and the suite rejects reuse of results with different overrides.
 Diagnostics include `foot_point_reference_swing`, `foot_point_tracking_weights`,
 per-corner position/velocity errors, and desired accelerations. When step
 logging is enabled, `WBCForce/foot_point_position_rmse` and
 `WBCForce/foot_point_velocity_rmse` report Cartesian errors. Numerical tests
-cover the implementation; physics performance evaluation is deferred.
+cover the implementation; the initial physical results above do not establish
+a general tracking improvement after retraining.
 
 Start a **fresh run**: older two-output FORCE checkpoints and manual tables
 are incompatible. Nominal posture gains are **225/30**, with learned adjustments
@@ -1152,8 +1163,10 @@ bootstrapping; that flag marks a successful reference boundary, not a time limit
 #### FORCE QP objectives
 
 Current FORCE/FORCE2 uses momentum-rate tracking, joint-posture acceleration
-tracking, pelvis-orientation tracking, acceleration regularization, and
-force-coefficient regularization. The momentum target retains linear/angular
+tracking, pelvis-orientation tracking, Cartesian sole-point tracking with
+release-aware swing Z, acceleration regularization, and force-coefficient
+regularization. The point-task weights default to swing/support/release Z
+**10/1/10**, with torque smoothing **0**. The momentum target retains linear/angular
 momentum-error gains 10/15 and adds relative COM feedback with gain 40:
 
 ```text

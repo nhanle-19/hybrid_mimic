@@ -34,7 +34,8 @@ def solve(solver, state, ref, caps=None):
 
 
 def test_disabled_task_preserves_archived_qp_exactly(force_cfg):
-    assert {name: getattr(force_cfg, name) for name in FOOT_POINT_TRACKING_DEFAULTS} == FOOT_POINT_TRACKING_DEFAULTS
+    for name, value in FOOT_POINT_TRACKING_DEFAULTS.items():
+        setattr(force_cfg, name, value)
     model = WBCACCTorchModel()
     state = standing_state(model)
     ref = compact_reference(state)
@@ -47,6 +48,29 @@ def test_disabled_task_preserves_archived_qp_exactly(force_cfg):
     for key in ('torque', 'acceleration', 'point_forces', 'desired_rate'):
         torch.testing.assert_close(new[key], old[key], atol=0., rtol=0.)
     assert 'foot_point_tracking_weights' not in new
+
+
+def test_training_defaults_enable_release_z_without_overrides(force_cfg):
+    state = standing_state(WBCACCTorchModel())
+    ref = compact_reference(state)
+    ref['frames'][FEET[0]]['position'][:, 2] += .03
+    solver = WBCCornerForcePDGPUQP(force_cfg)
+    assert solver.foot_point_tracking_enabled
+    assert solver.torque_smoothing_weight == 0.
+    assert not force_cfg.learned_posture_gains
+    result = solve(solver, state, ref)
+    torch.testing.assert_close(result['foot_point_tracking_weights'], state['q'].new_tensor([[10., 1.]]))
+    torch.testing.assert_close(result['foot_point_release_z_weights'], state['q'].new_tensor([[10., 0.]]))
+    motion_tasks, _ = solver.additional_motion_tasks(state, ref)
+    # The lifting foot uses release Z; its ordinary XY rows remain active.
+    ordinary_left = motion_tasks[0][0].reshape(1, 4, 3, -1)
+    assert ordinary_left[..., 2, :].count_nonzero() == 0
+    assert ordinary_left[..., :2, :].count_nonzero() > 0
+    # A zero wrench map leaves the new Z rows equal to the kinematic Jacobian.
+    release_tasks = solver.additional_force_tasks(state, ref, state['M'].new_zeros((1, 29, 32)))
+    assert release_tasks[0][0][..., :29].count_nonzero() > 0
+    torch.testing.assert_close(release_tasks[0][2], state['q'].new_tensor([10./4.]))
+    assert result['torque'].abs().max() <= 60.+2.e-5
 
 
 def test_corner_kinematics_and_bias_match_independent_finite_differences(force_cfg):
@@ -118,6 +142,10 @@ def test_support_task_tracks_reference_sliding_and_normalizes_four_corners(force
 
 @pytest.mark.parametrize('axis', [0, 1, 2])
 def test_cartesian_task_changes_torque_and_reduces_its_tracking_residual(force_cfg, axis):
+    # Isolate ordinary XYZ tracking from the default release-aware replacement.
+    force_cfg.foot_point_swing_weight = 0.
+    force_cfg.foot_point_support_weight = 0.
+    force_cfg.foot_point_release_z_weight = 0.
     state = standing_state(WBCACCTorchModel())
     ref = compact_reference(state)
     ref['frames'][FEET[0]]['position'][:, axis] += .02
@@ -186,13 +214,15 @@ def test_runtime_reference_cache_retains_clip_floor_offsets_for_resets():
     torch.testing.assert_close(selected['foot_point_floor_lift_m'], torch.tensor([.04, .01, .04], dtype=torch.float64))
 
 
-@pytest.mark.parametrize('saved_weights', [None, (10., 2.)])
-def test_checkpoint_restoration_distinguishes_old_and_enabled_runs(saved_weights):
-    current = SimpleNamespace(**{**FOOT_POINT_TRACKING_DEFAULTS, 'foot_point_swing_weight': 99.})
+@pytest.mark.parametrize('saved_weights', [None, (10., 2., 0.), (10., 1., 10.)])
+def test_checkpoint_restoration_distinguishes_old_and_enabled_runs(force_cfg, saved_weights):
+    current = copy.copy(force_cfg)
     saved = dict(com_position_gain=0., pelvis_weight=5.)
     if saved_weights:
         saved.update(foot_point_swing_weight=saved_weights[0], foot_point_support_weight=saved_weights[1],
                      foot_point_position_gain=100., foot_point_velocity_gain=20.)
+        if saved_weights[2]:
+            saved['foot_point_release_z_weight'] = saved_weights[2]
     checkpoint_feedback()(current, saved)
     for name, default in FOOT_POINT_TRACKING_DEFAULTS.items():
         assert getattr(current, name) == saved[name]
@@ -250,6 +280,7 @@ def test_release_rows_match_forward_dynamics_after_removing_own_wrench(force_cfg
 def test_release_replaces_only_swing_z_and_zero_force_recovers_ordinary_acceleration(force_cfg):
     force_cfg.foot_point_swing_weight = 10.
     force_cfg.foot_point_support_weight = 1.
+    force_cfg.foot_point_release_z_weight = 0.
     state = standing_state(WBCACCTorchModel(), 3)
     ref = compact_reference(state)
     ref['frames'][FEET[0]]['position'][:, 2] += torch.tensor([0., .0125, .03])

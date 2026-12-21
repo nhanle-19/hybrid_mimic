@@ -33,6 +33,9 @@ def force_cfg(cfg):
 def momentum_only_cfg(force_cfg):
     force_cfg.relative_com_position_gain = 0.
     force_cfg.pelvis_weight = 0.
+    force_cfg.foot_point_swing_weight = 0.
+    force_cfg.foot_point_support_weight = 0.
+    force_cfg.foot_point_release_z_weight = 0.
     return force_cfg
 
 
@@ -69,7 +72,11 @@ def test_training_feedback_matches_successful_evaluation_target(force_cfg):
     assert (solve(state, reference, no_pelvis)['torque']-actual['torque']).norm() > .01
 
 
-def test_production_qp_ignores_independent_global_translations(force_cfg):
+def test_balance_qp_without_cartesian_tracking_ignores_independent_global_translations(force_cfg):
+    # Absolute sole-point tracking intentionally responds to this translation.
+    force_cfg.foot_point_swing_weight = 0.
+    force_cfg.foot_point_support_weight = 0.
+    force_cfg.foot_point_release_z_weight = 0.
     model = WBCACCTorchModel()
     state = standing_state(model)
     reference_q = state['q'].clone()

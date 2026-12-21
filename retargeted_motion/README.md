@@ -129,8 +129,10 @@ and full contact dynamics. Initial closed-loop checks found worse tracking
 despite a lower offline balance score. Keep the original 30-list for the current
 training pilot; use a candidate directory explicitly for a separate experiment.
 
-The opt-in training launcher is `scripts/train_force_release_z.sh`; its
-`FORCE_MOTION_DIR` environment variable selects a library at process startup.
+Release-aware Z tracking is enabled by default for current FORCE/FORCE2 tasks,
+including FORCE2-v1. The short pilot launcher `scripts/train_force_release_z.sh`
+uses those shared controller defaults; its `FORCE_MOTION_DIR` environment variable
+selects a library at process startup.
 An existing trainer must be restarted/resumed to load another library. The
 release-Z objective and offline COM repair are separate changes and should be
 evaluated separately.
