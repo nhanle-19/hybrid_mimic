@@ -44,7 +44,6 @@ parser.add_argument('--torque_smoothing_weight', type=float,
 for option, description in (
     ('foot_point_swing_weight', 'Four-corner XYZ tracking weight during reference swing (0 disables swing tracking).'),
     ('foot_point_support_weight', 'Four-corner XYZ tracking weight during reference support; tracks reference sliding.'),
-    ('foot_point_release_z_weight', 'Experimental swing Z weight after removing own planned foot wrench (0 disables).'),
     ('foot_point_position_gain', 'Sole-point Cartesian position feedback gain.'),
     ('foot_point_velocity_gain', 'Sole-point Cartesian velocity feedback gain.'),
     ('foot_point_swing_height_low', 'Reference minimum-corner clearance where the support-to-swing blend starts, in meters.'),
@@ -360,6 +359,15 @@ def configure_checkpoint_feedback(controller, saved_controller):
     Archived checkpoints without relative COM feedback must retain gain zero.
     Normalize only controllers declaring that field, preserving legacy schemas.
     """
+    # A removed objective must never be revived by an archived checkpoint.
+    # Return its historical value so evaluation records the controller change.
+    removed = {}
+    name = 'foot_point_release_z_weight'
+    if name in saved_controller:
+        value = saved_controller[name]
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f'Invalid removed training controller setting: {name}={value}')
+        removed[name] = saved_controller.pop(name)
     names = ['com_position_gain', 'pelvis_weight']
     if hasattr(controller, 'torque_smoothing_weight') or 'torque_smoothing_weight' in saved_controller:
         saved_controller.setdefault('torque_smoothing_weight', 0.)
@@ -371,7 +379,6 @@ def configure_checkpoint_feedback(controller, saved_controller):
     # rather than silently adding a new objective during historical replay.
     for name, default in (
         ('foot_point_swing_weight', 0.), ('foot_point_support_weight', 0.),
-        ('foot_point_release_z_weight', 0.),
         ('foot_point_position_gain', 80.), ('foot_point_velocity_gain', 16.),
         ('foot_point_swing_height_low', .005), ('foot_point_swing_height_high', .02),
     ):
@@ -386,6 +393,7 @@ def configure_checkpoint_feedback(controller, saved_controller):
     if ('foot_point_swing_height_low' in saved_controller and 'foot_point_swing_height_high' in saved_controller
             and saved_controller['foot_point_swing_height_high'] <= saved_controller['foot_point_swing_height_low']):
         raise ValueError('Training foot-point swing height high must exceed low')
+    return removed
 
 
 def configure_checkpoint_height_termination(cfg, saved):
@@ -420,7 +428,7 @@ def main():
     # Archived eight-output FORCE2 runs predate gain control. Restore their
     # interface explicitly; modern runs may also configure a different range.
     saved_controller = normalized(saved['actions']['wbc_force']['controller'])
-    configure_checkpoint_feedback(cfg.actions.wbc_force.controller, saved_controller)
+    removed_controller_settings = configure_checkpoint_feedback(cfg.actions.wbc_force.controller, saved_controller)
     if hasattr(cfg.actions.wbc_force.controller, 'learned_posture_gains'):
         for name, default in (('learned_posture_gains', False), ('posture_gain_relative_range', .5)):
             value = saved_controller.setdefault(name, default)
@@ -443,13 +451,16 @@ def main():
         if normalized(actual) != normalized(expected):
             raise ValueError(f'Training/evaluation setting differs: {name}')
     # Validate the baseline first, then apply only explicitly requested gains.
-    training_controller = saved_controller.copy()
+    training_controller = dict(saved_controller, **removed_controller_settings)
     for key, value in controller_overrides.items():
         setattr(cfg.actions.wbc_force.controller, key, value)
     if args.relative_com_gain and getattr(cfg.actions.wbc_force.controller, 'relative_com_position_gain', 0.):
         raise ValueError('Experimental relative COM feedback would duplicate production feedback; '
                          'pass --relative_com_position_gain 0 to use --relative_com_gain')
     evaluation_controller = normalized(cfg.actions.wbc_force.controller.to_dict())
+    if any(removed_controller_settings.values()):
+        print('[CONTACT EVAL] Removed training controller settings (ordinary XYZ tracking is used): '
+              +json.dumps(removed_controller_settings), flush=True)
     if controller_overrides:
         print('[CONTACT EVAL] Explicit controller overrides: '+json.dumps(controller_overrides), flush=True)
     saved_agent = yaml.safe_load((checkpoint.parent/'params/agent.yaml').read_text())
@@ -604,7 +615,9 @@ def main():
                     for key in ('com_position_gain', 'relative_com_position_gain',
                                 'linear_momentum_gain', 'angular_momentum_gain'))),
             training_episode_length_s=float(saved['episode_length_s']), evaluation_episode_length_s=cfg.episode_length_s,
-            training_controller_matches=training_controller == evaluation_controller,
+            training_controller_matches=(saved_controller == evaluation_controller
+                and not any(removed_controller_settings.values())),
+            removed_training_controller_settings=removed_controller_settings,
             controller_overrides=controller_overrides, training_controller=training_controller,
             evaluation_controller=evaluation_controller, reference_preparation=command.reference_preparation,
             qp_contact_model=term.solver.contact_model,

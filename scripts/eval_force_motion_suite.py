@@ -43,7 +43,7 @@ def main():
     parser.add_argument('--state_noise', choices=('none', 'moderate'), default='none')
     parser.add_argument('--posture_kp', type=float, help='Evaluation-only posture position gain.')
     parser.add_argument('--posture_kd', type=float, help='Evaluation-only posture velocity gain.')
-    point_options = ('foot_point_swing_weight', 'foot_point_support_weight', 'foot_point_release_z_weight',
+    point_options = ('foot_point_swing_weight', 'foot_point_support_weight',
                      'foot_point_position_gain', 'foot_point_velocity_gain',
                      'foot_point_swing_height_low', 'foot_point_swing_height_high')
     for option in point_options:
@@ -101,6 +101,8 @@ def main():
                 raise ValueError('Existing results belong to a different task')
             if meta['checkpoint_sha256'] != checkpoint_hash or meta['motion_sha256'] != digest:
                 raise ValueError('Existing results belong to a different checkpoint or reference')
+            if meta.get('evaluation_controller', {}).get('foot_point_release_z_weight', 0.) != 0.:
+                raise ValueError('Existing results use the removed release-Z objective; choose a new output')
             if meta.get('controller_overrides', {}) != overrides:
                 raise ValueError('Existing results use different controller overrides')
             if meta.get('qp_updates_per_policy', 1) != 1:

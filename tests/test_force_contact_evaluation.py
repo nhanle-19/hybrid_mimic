@@ -156,6 +156,14 @@ def test_gain_override_is_forwarded_and_old_gain_results_are_not_reused(tmp_path
         suite.main()
     assert not calls
 
+    metadata_path = output/'motion/run.json'
+    metadata = json.loads(metadata_path.read_text())
+    metadata['evaluation_controller'] = {'foot_point_release_z_weight': 10.}
+    metadata_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match='removed release-Z objective'):
+        suite.main()
+    assert not calls
+
 
 @pytest.mark.parametrize('gain', ['nan', 'inf', '-1', '0'])
 def test_invalid_gain_rejected_before_starting_evaluation(tmp_path, monkeypatch, gain):

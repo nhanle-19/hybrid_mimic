@@ -22,13 +22,11 @@ class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
     # contact_force_max remains the region-total setting for legacy crawl replay.
     point_force_max_body_weights: float = 1.
     swing_weight: float = 0.
-    # Shared FORCE/FORCE2 defaults, including FORCE2-v1. Reference clearance
-    # blends support tracking into swing XY and release-aware Z tracking.
+    # Restored December 9 QP: the optional Cartesian task is off.
+    # Explicit nonzero weights enable ordinary XYZ tracking experiments.
     # Both phases follow reference velocity, including intentional sliding.
-    foot_point_swing_weight: float = 10.
-    foot_point_support_weight: float = 1.
-    # Replace swing Z with acceleration excluding the foot's own planned wrench.
-    foot_point_release_z_weight: float = 10.
+    foot_point_swing_weight: float = 0.
+    foot_point_support_weight: float = 0.
     foot_point_position_gain: float = 80.
     foot_point_velocity_gain: float = 16.
     foot_point_swing_height_low: float = .005

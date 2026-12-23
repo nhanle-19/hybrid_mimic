@@ -124,14 +124,13 @@ def configure_wbc_force(cfg):
 
 @configclass
 class T1WBCForceEnvCfg(T1WBCACCEnvCfg):
-    force_sampling: ForceSamplingCfg = ForceSamplingCfg()
+    force_sampling: ForceSamplingCfg = ForceSamplingCfg(enabled=False)
 
     def __post_init__(self):
         super().__post_init__()
         configure_wbc_force(self)
-        # Catch torso-height loss a little earlier without tightening tilt or
-        # limb tracking. Reference-relative height still permits deep crouches.
-        self.terminations.anchor_pos.params['threshold'] = .20
+        # Restore the December 9 reference-relative torso-height guard.
+        self.terminations.anchor_pos.params['threshold'] = .25
         # Keep whole-motion attempts represented when the adaptive sampler
         # concentrates on short suffixes. Other tasks retain their sampler.
         self.commands.motion.start_from_beginning_probability = .2

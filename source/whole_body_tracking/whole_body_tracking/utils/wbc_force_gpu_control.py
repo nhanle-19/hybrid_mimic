@@ -7,13 +7,13 @@ try:
     from .wbc_contact_mapping import decode_force_values, encode_force_values, contact_action_transform, force_action_transform
     from .wbc_contact_mapping import decode_tracking_gain_scales
     from .wbc_foot_point_tracking import (
-        foot_point_tracking_settings, foot_point_tracking_tasks, foot_point_release_tasks, foot_point_tasks)
+        foot_point_tracking_settings, foot_point_tracking_tasks)
 except ImportError:
     from wbc_acc_gpu_control import WBCACCGPUQP
     from wbc_contact_mapping import decode_force_values, encode_force_values, contact_action_transform, force_action_transform
     from wbc_contact_mapping import decode_tracking_gain_scales
     from wbc_foot_point_tracking import (
-        foot_point_tracking_settings, foot_point_tracking_tasks, foot_point_release_tasks, foot_point_tasks)
+        foot_point_tracking_settings, foot_point_tracking_tasks)
 
 
 def decode_force_actions(actions, contact_count=2):
@@ -64,8 +64,7 @@ class WBCCornerForceGPUQP(WBCACCGPUQP):
             raise ValueError('WBC-FORCE requires swing_weight=0; use foot_point_* settings for reference-driven Cartesian tracking')
         self.foot_point_settings = foot_point_tracking_settings(cfg)
         self.foot_point_tracking_enabled = bool(self.foot_point_settings['foot_point_swing_weight']
-                                               or self.foot_point_settings['foot_point_support_weight']
-                                               or self.foot_point_settings['foot_point_release_z_weight'])
+                                               or self.foot_point_settings['foot_point_support_weight'])
         self.maximum_body_weights = cfg.point_force_max_body_weights
         if not math.isfinite(self.maximum_body_weights) or self.maximum_body_weights <= 0:
             raise ValueError('point_force_max_body_weights must be finite and positive')
@@ -86,20 +85,6 @@ class WBCCornerForceGPUQP(WBCACCGPUQP):
         return foot_point_tracking_tasks(state, reference,
             self.contact_points(state['q'].device, state['q'].dtype),
             self.foot_point_settings, self.cfg.ground_height)
-
-    def additional_force_tasks(self, state, reference, gmap):
-        if not self.foot_point_settings['foot_point_release_z_weight']:
-            return []
-        return foot_point_release_tasks(state, reference,
-            self.contact_points(state['q'].device, state['q'].dtype),
-            self.foot_point_settings, self.cfg.ground_height, gmap)
-
-    def additional_tasks(self, state, reference, gmap):
-        if not self.foot_point_tracking_enabled:
-            return [], [], {}
-        return foot_point_tasks(state, reference,
-            self.contact_points(state['q'].device, state['q'].dtype),
-            self.foot_point_settings, self.cfg.ground_height, gmap)
 
 
 class WBCCornerForcePDGPUQP(WBCCornerForceGPUQP):

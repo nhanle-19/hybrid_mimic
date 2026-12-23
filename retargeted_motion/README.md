@@ -12,6 +12,27 @@ per-clip assessments. File/loader validation does not establish dynamic feasibil
 Mirrored-reference clips were optimized separately, so their SPIDER outputs need
 not be exact reflections. Select either directory as the motion source.
 
+## Current broad FORCE restart
+
+`force_broad147_v1/train/` contains 147 clips (94.18 minutes): all 118 prepared
+HDM training recordings, 25 short mocap references and four contact fixtures.
+The set avoids mirrored count inflation and repeated HDM excerpts. Established
+preparation is retained, followed by a softer COM correction with a 25 mm planned
+target cap. Every selected source is exported, retaining originals on numerical
+repair failure. Actual changes and quality warnings are recorded in manifests.
+
+`eval/` retains 50 HDM held-out source recordings with the same fixed preparation;
+`eval_panel/` selects one from each of its 11 available families. Source groups
+are disjoint from training, while subjects/action types may overlap. The fixed
+hard16 suite remains unchanged. The prepared broad147 directories are Git-ignored
+and transferred separately; frozen recipes remain in `configs/`. File validation
+is not a guarantee that every motion will be learned.
+
+Use `CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh` after activating
+`hybridmimic`. The launcher restores the December 9 QP/reward recipe with uniform
+clip draws, zero extra foot-point weights, no policy-mean penalty and the 25 cm
+height guard. See [the complete preparation, launch and review instructions](../docs/force_broad147_restart.md).
+
 ## Small FORCE training selection
 
 ### Focused 30-motion pilot
@@ -126,16 +147,13 @@ the adjacent `candidates30_diagnostics` directory contains before/after COM,
 foot paths, forces and geometric checks. **These are candidate references,
 not a validated tracking improvement.** Centroidal balance omits actuator limits
 and full contact dynamics. Initial closed-loop checks found worse tracking
-despite a lower offline balance score. Keep the original 30-list for the current
-training pilot; use a candidate directory explicitly for a separate experiment.
+despite a lower offline balance score. The broad restart retains COM preparation by user choice with a softer 25 mm
+planned target cap; it still requires learned-policy validation.
 
-Release-aware Z tracking is enabled by default for current FORCE/FORCE2 tasks,
-including FORCE2-v1. The short pilot launcher `scripts/train_force_release_z.sh`
-uses those shared controller defaults; its `FORCE_MOTION_DIR` environment variable
-selects a library at process startup.
-An existing trainer must be restarted/resumed to load another library. The
-release-Z objective and offline COM repair are separate changes and should be
-evaluated separately.
+Current FORCE/FORCE2 tasks, including FORCE2-v1, retain optional ordinary
+four-corner XYZ tracking with both weights zero in the restored baseline. COM repair is separate from the tracking objective and should be
+evaluated independently. Select the motion library explicitly when starting
+training; an existing trainer must be restarted/resumed to load another library.
 
 ### Earlier small selection
 

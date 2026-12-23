@@ -2,7 +2,7 @@ import gymnasium as gym
 from . import flat_env_cfg
 
 # FORCE is the default training task: full FORCE2 domain randomization and
-# learned posture gains. Evaluation uses the matching nominal environment.
+# fixed posture gains. Evaluation uses the matching nominal environment.
 for task_id, cfg in [('Tracking-WBC-FORCE-T1-v0', flat_env_cfg.T1WBCForceRandomizedEnvCfg),
                      ('Tracking-WBC-FORCE-T1-Eval-v0', flat_env_cfg.T1WBCForceEnvEvalCfg)]:
     gym.register(id=task_id, entry_point='isaaclab.envs:ManagerBasedRLEnv', disable_env_checker=True,

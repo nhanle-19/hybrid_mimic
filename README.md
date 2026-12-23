@@ -3,7 +3,7 @@
 Two Booster T1 tasks learn reference-conditioned settings for a whole-body QP
 controller. WBC-ACC learns force caps and foot-acceleration tracking weights;
 WBC-FORCE learns force caps and optional posture gains. Current FORCE/FORCE2
-defaults enable reference-driven sole-point tracking with release-aware swing Z.
+defaults enable ordinary reference-driven four-corner XYZ tracking.
 
 | Use | Task |
 | --- | --- |
@@ -22,7 +22,7 @@ The default baseline means `Tracking-Flat-T1-v0`; see
 `Tracking-WBC-FORCE-T1-v0`: full domain randomization,
 sole-point/COM tracking, and eight force-cap outputs with fixed posture Kp/Kd.
 With `hybridmimic` active, `bash scripts/train_force.sh` starts a fresh run on
-the normal retargeted motions in `retargeted_motion/training_list/` and saves
+the corrected 147-motion library in `retargeted_motion/force_broad147_v1/train/` and saves
 checkpoints to `logs/rsl_rl/force/`. `--task` can be omitted when calling
 `train.py` directly; a motion source is still required.
 
@@ -335,13 +335,13 @@ floor-height contact test. The QP distributes force among the four corners,
 subject to their independent caps; unused capacity at one corner cannot be
 borrowed by another.
 Friction, dynamics, and torque limits still apply.
-Momentum, posture, and pelvis tracking remain alongside default Cartesian foot
-tracking. ACC, AUTHORITY, and the separate manual crawl controller retain their
+Momentum, posture, and pelvis tracking use the restored December 9 defaults.
+The optional Cartesian foot task defaults to zero weight. ACC, AUTHORITY, and the separate manual crawl controller retain their
 existing contact handling.
 
-Current FORCE/FORCE2, including `Tracking-WBC-FORCE2-T1-v1`, enables
-**four-corner tracking with release-aware swing Z by default** in addition to
-joint posture and pelvis tracking. Each corner requests
+Current FORCE/FORCE2, including `Tracking-WBC-FORCE2-T1-v1`, retains optional
+**ordinary four-corner XYZ tracking**, disabled by default for the restart.
+When explicitly enabled, each corner requests
 `a_target = Kp * (p_ref - p_actual) + Kd * (v_ref - v_actual)` in the shared
 world/ground frame. The QP minimizes the corner acceleration residuals,
 averaged over the four points of each foot. This tracks orientation through
@@ -353,15 +353,16 @@ relative-COM feedback ignores.
 
 The controller fields below live under `env.actions.wbc_force.controller` in
 Hydra overrides. These defaults apply to new launches through `train.py` and
-the FORCE/FORCE2 shell launchers. No separate release-Z flag or launcher is
-required. Fixed posture gains remain the default. Archived checkpoint evaluation
-restores recorded settings, with zero tracking weights for missing old fields.
+the FORCE/FORCE2 shell launchers. Fixed posture gains remain the default.
+Archived checkpoint evaluation restores supported recorded settings, with zero
+tracking weights for missing old fields. Removed release-Z settings are recorded
+as `removed_training_controller_settings`; a nonzero historical setting marks
+`training_controller_matches=false`. The removed objective is never restored.
 
 | Field | Default | Meaning |
 | --- | ---: | --- |
-| `foot_point_swing_weight` | 10 | Cartesian XY task weight during reference swing |
-| `foot_point_support_weight` | 1 | Cartesian task weight during reference support |
-| `foot_point_release_z_weight` | 10 | Replacement swing-Z cost, excluding own planned foot wrench |
+| `foot_point_swing_weight` | 0 | Cartesian XYZ task weight during reference swing |
+| `foot_point_support_weight` | 0 | Cartesian task weight during reference support |
 | `torque_smoothing_weight` | 0 | Optional cost on changes in the complete joint torque command |
 | `foot_point_position_gain` | 80 | XYZ position feedback gain, s^-2 |
 | `foot_point_velocity_gain` | 16 | XYZ velocity feedback gain, s^-1 |
@@ -375,54 +376,29 @@ the new point targets before computing clearance; reference poses, joint
 targets, and motion timing are unchanged. The existing legacy `swing_weight`
 must remain zero because it selects a different, cap-dependent task.
 
-With `foot_point_release_z_weight > 0`, swing Z uses
-`Jz * (qdd - M^-1 * G_foot * rho_foot) + bias_z` for its acceleration residual.
-This evaluates the acceleration after removing that foot's planned wrench while
-retaining the solved joint torques and other foot's wrench. The same reference
-position/velocity PD target is used. Ordinary Z fades by `1 - swing_blend` and
-release Z fades in by `swing_blend`; ordinary XY remains. The term does not
-require measured ground forces, force the foot's Fz to zero, change the COM
-target, or impose a release delay. It uses the current reference clearance, with
-no whole-clip event labels. Setting only the release weight to zero restores
-ordinary Z tracking. Setting all three foot-point weights to zero disables the
-Cartesian tracking tasks for an explicit ablation.
+Both foot-point weights are zero in the restored baseline. Setting support and swing weights to the same value gives constant
+XYZ tracking weight throughout the motion; no manually timed weight schedule
+is required. These are ordinary acceleration residuals built from position and
+velocity errors, with no own-foot-wrench subtraction.
 
-`scripts/train_force_release_z.sh` prepares a **fresh 200-iteration pilot** on
-the unchanged 30-motion set, with 512 environments and the shared controller
-defaults above. It additionally sets swing-clearance reward weight -0.1; that
-reward override is specific to this pilot. It selects FORCE explicitly and W&B
-project `hybrid_mimic`. The regular FORCE2-v1 command uses its own reward settings
-and inherits the same controller defaults without extra overrides.
-Two-iteration smoke runs verify integration, not learning quality. The latest
-unchanged policy regresses on side-step/turn rollouts with this generalized
-release objective; the earlier successful side-step prototype also changed COM,
-support capacity and timing. Do not interpret this launcher as a validated
-improvement or as that entire prototype.
-
-```bash
-conda activate hybridmimic
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_release_z.sh
-```
-
-The launcher sets writable cache paths and uses an existing W&B login/API-key
-environment. Use `--dry-run` to inspect it, or trailing Hydra arguments to
-explicitly resume a checkpoint or adjust the budget. `FORCE_MOTION_DIR` chooses
-a separate repaired reference directory. A running trainer retains its loaded
-motion library; changing files does not update that process.
+Offline COM repair is a separate change. Select a repaired motion directory
+explicitly; a running trainer retains its loaded motion library and must be
+restarted/resumed to load different files. Existing repaired candidates are not
+a validated tracking improvement.
 
 For later comparisons, both `scripts/rsl_rl/eval_force_contacts.py` and
 `scripts/eval_force_motion_suite.py` accept the fields above as `--` flags.
-For example, `--foot_point_swing_weight 10 --foot_point_support_weight 1
---foot_point_release_z_weight 10 --torque_smoothing_weight 0` applies the current
-controller settings to an archived checkpoint for an explicit intervention.
-Without overrides, the evaluator restores saved settings. It records all
-overrides, and the suite rejects reuse of results with different overrides.
+For example, `--foot_point_swing_weight 10 --foot_point_support_weight 10`
+tests a constant XYZ tracking weight on an archived checkpoint. Without
+overrides, the evaluator restores supported saved settings. It records all
+overrides, and the suite rejects reuse of results with different overrides or
+the removed release-Z objective.
 Diagnostics include `foot_point_reference_swing`, `foot_point_tracking_weights`,
 per-corner position/velocity errors, and desired accelerations. When step
 logging is enabled, `WBCForce/foot_point_position_rmse` and
 `WBCForce/foot_point_velocity_rmse` report Cartesian errors. Numerical tests
-cover the implementation; the initial physical results above do not establish
-a general tracking improvement after retraining.
+cover the implementation; ordinary tracking still needs physical validation
+before claiming a general improvement after retraining.
 
 Start a **fresh run**: older two-output FORCE checkpoints and manual tables
 are incompatible. Nominal posture gains are **225/30**, with learned adjustments
@@ -437,44 +413,29 @@ ungated controller. Evaluate existing checkpoints again and train a fresh
 policy to assess the intended learned-cap behavior. Historical artifacts remain
 available; the separate crawl results are unaffected by this change.
 
-Start a fresh server training run from the repository root using the configured
-defaults. Replace the W&B API-key placeholder with your key and select the GPU
-with `CUDA_VISIBLE_DEVICES`:
+Start the fresh broad147 server run from the repository root. Use an existing
+W&B login or `WANDB_API_KEY` environment, or authenticate with `wandb login`:
 
 ```bash
 conda activate hybridmimic
-
-export WANDB_API_KEY="PASTE_YOUR_WANDB_API_KEY_HERE"
-export CUDA_VISIBLE_DEVICES=0
-
-python scripts/rsl_rl/train.py \
-  --task Tracking-WBC-FORCE-T1-v0 \
-  --motion_file retargeted_motion/training_list \
-  --device cuda:0 \
-  --headless \
-  --logger wandb \
-  --log_project_name hybrid_mimic \
-  --run_name force \
-  agent.resume=false
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh
 ```
 
-The task defaults to **1,024 environments and 30,000 iterations**, saving
-checkpoints every 500 iterations and at completion. Controller gains and
-weights come from the FORCE2 controller, including nominal posture gains
-**Kp=225, Kd=30** and learned gain adjustments. Domain randomization is enabled.
-Checkpoints go to `logs/rsl_rl/force/`. Force limits use their configured defaults;
-contact-height tolerances do not gate two-foot FORCE. To change the training
-selection, update `retargeted_motion/training_list/` as described below and set
-`--run_name` for the new run.
+The launcher explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected
+147-motion train directory, **4,096 environments and 10,000 iterations**, W&B
+project `hybrid_mimic`, `cuda:0`, writable XDG/Warp caches and a fresh policy.
+It saves checkpoints every 500 iterations and at completion in
+`logs/rsl_rl/force/`. Fixed posture gains are **Kp=225, Kd=30**, with learned gain
+adjustments disabled. Domain randomization is enabled. Trailing CLI/Hydra
+arguments can change the budget or explicitly select another motion directory.
 
-**Training selection convention:** put every motion the user wants to train
-directly in `retargeted_motion/training_list/` and keep using that path in
-training commands. When the requested selection changes, update the NPZ files
-in this folder and its `manifest.json`; do not redirect training to a different
-collection directory. The loader reads all `.npz` files directly in this folder.
-Copy the updated folder to the training machine before starting a remote run.
+**Current restart:** use the frozen corrected library in
+`retargeted_motion/force_broad147_v1/train/` through `scripts/train_force.sh`.
+See [the restored recipe, preparation and evaluation plan](docs/force_broad147_restart.md).
+Keep `training_list/` and other historical libraries unchanged for comparisons.
+Copy the complete corrected dataset directory to the training server before launch.
 
-The current selection contains **68 clips, totaling 23,210 frames at 50 Hz**:
+The retained historical short selection contains **68 clips, totaling 23,210 frames at 50 Hz**:
 34 originals and a left/right mirror of every original, including all walking
 clips. Static standing (`03_standing`), narrow sway, and their mirrors are removed.
 The set retains walk-in-place, wide tilted sway, sliding, sole/toe rotation, and the G3 front kick,
@@ -1163,10 +1124,9 @@ bootstrapping; that flag marks a successful reference boundary, not a time limit
 #### FORCE QP objectives
 
 Current FORCE/FORCE2 uses momentum-rate tracking, joint-posture acceleration
-tracking, pelvis-orientation tracking, Cartesian sole-point tracking with
-release-aware swing Z, acceleration regularization, and force-coefficient
-regularization. The point-task weights default to swing/support/release Z
-**10/1/10**, with torque smoothing **0**. The momentum target retains linear/angular
+tracking, pelvis-orientation tracking, optional Cartesian sole-point XYZ
+tracking, acceleration regularization, and force-coefficient regularization.
+The point-task weights default to swing/support **0/0**, with torque smoothing **0**. The momentum target retains linear/angular
 momentum-error gains 10/15 and adds relative COM feedback with gain 40:
 
 ```text

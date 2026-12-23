@@ -77,3 +77,7 @@ eval_data/
 /retargeted_motion/hdm05_feet_only_v1/
 /retargeted_motion/hdm05_feet_only_v2/
 /retargeted_motion/hdm05_feet_only_v3/
+
+# Broad147 motion bundles are transferred separately; keep recipes in configs/.
+/retargeted_motion/force_broad147_v1/
+/retargeted_motion/force_broad147_v1_pre_com/

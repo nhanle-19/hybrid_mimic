@@ -1,0 +1,63 @@
+{
+  "recipe_id": "force_dec9_restart_v1",
+  "task": "Tracking-WBC-FORCE-T1-v0",
+  "reference_run": "2026-12-09_04-36-18_force_fixed_pd",
+  "reference_checkpoint": "model_6000.pt",
+  "reference_checkpoint_sha256": "54b56b0010c77e8e9f6d4f6d7861fb3116fff22eda922da1ada4c5e2cad56599",
+  "saved_config_sha256": {
+    "env.yaml": "12657044ef580d865c01a86da97bbb659c6a18b0be794d2735510917b1fea97b",
+    "agent.yaml": "a72a005ad8769acdb35c8040ce39e9d2089ff61e95163853035216b6b151c6af"
+  },
+  "baseline_evidence": {
+    "trained_showcase_completion": "19/30",
+    "strict_quality_success": "0/30",
+    "scope": "One nominal deterministic rollout per trained clip; useful restart baseline, not solved imitation or a broad-best claim."
+  },
+  "restart": {
+    "motion_dir": "retargeted_motion/force_broad147_v1/train",
+    "seed": 42,
+    "num_envs": 4096,
+    "max_iterations": 10000,
+    "transitions": 983040000,
+    "logger": "wandb",
+    "log_project_name": "hybrid_mimic",
+    "fresh": true
+  },
+  "changed_from_dec9": [
+    "147-clip dataset instead of showcase30",
+    "Softer COM preparation with 25 mm planned target cap, same fixed recipe for train/eval",
+    "10000-iteration initial budget instead of 8000",
+    "Current diagnostics and bug fixes retained; no attempt to reproduce a historical source tree bit for bit."
+  ],
+  "hydra_overrides": [
+    "agent.resume=false",
+    "agent.num_steps_per_env=24",
+    "agent.force_mean_regularization.coefficient=0.0",
+    "env.force_reward_rate=2.5",
+    "env.force_sampling.enabled=false",
+    "env.terminations.anchor_pos.params.threshold=0.25",
+    "env.actions.wbc_force.controller.foot_point_swing_weight=0.0",
+    "env.actions.wbc_force.controller.foot_point_support_weight=0.0",
+    "env.actions.wbc_force.controller.torque_smoothing_weight=0.0",
+    "env.actions.wbc_force.controller.learned_posture_gains=false",
+    "env.actions.wbc_force.controller.posture_position_gain=225.0",
+    "env.actions.wbc_force.controller.posture_velocity_gain=30.0",
+    "env.actions.wbc_force.controller.com_position_gain=0.0",
+    "env.actions.wbc_force.controller.relative_com_position_gain=40.0",
+    "env.actions.wbc_force.controller.pelvis_weight=5.0",
+    "env.actions.wbc_force.controller.swing_weight=0.0",
+    "env.rewards.motion_completion.weight=1.0",
+    "env.rewards.failure_termination.weight=-0.05",
+    "env.rewards.swing_force.weight=-0.1",
+    "env.rewards.swing_contact_force.weight=-0.5",
+    "env.rewards.action_change.weight=-0.1",
+    "env.rewards.foot_cap_consistency.weight=-0.02",
+    "env.rewards.false_zero.weight=-0.1",
+    "env.rewards.support_deficit.weight=-0.4",
+    "env.rewards.grounded_corner_velocity.weight=-0.1",
+    "env.rewards.tracking_gain_deviation.weight=0.0",
+    "env.rewards.sole_point_tracking.weight=-0.4",
+    "env.rewards.com_tracking.weight=-0.25",
+    "env.rewards.swing_clearance.weight=0.0"
+  ]
+}

@@ -291,7 +291,7 @@ class WBCACCGPUAction(WBCACCAction):
                                             torque_history_valid=smoothing['torque_history_valid'])
             for key in ('contact_weights', 'contact_authority', 'wrench_limits', 'posture_gains',
                         'desired_rate', 'rate',
-                        'foot_point_reference_swing', 'foot_point_tracking_weights', 'foot_point_release_z_weights',
+                        'foot_point_reference_swing', 'foot_point_tracking_weights',
                         'foot_point_position_error', 'foot_point_velocity_error', 'foot_point_desired_acceleration',
                         'solver_converged', 'solver_optimality_residual', 'solver_complementarity'):
                 if key in result:

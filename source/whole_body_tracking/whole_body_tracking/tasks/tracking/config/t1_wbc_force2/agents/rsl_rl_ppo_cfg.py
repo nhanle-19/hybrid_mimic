@@ -29,4 +29,4 @@ class ForcePPORunnerCfg(T1WBCForceDRPPORunnerCfg):
     """Canonical FORCE runs, separated from archived FORCE checkpoints."""
 
     experiment_name = 'force'
-    force_mean_regularization: ForceMeanRegularizationCfg = ForceMeanRegularizationCfg()
+    force_mean_regularization: ForceMeanRegularizationCfg = ForceMeanRegularizationCfg(coefficient=0.)

@@ -690,7 +690,7 @@ def test_force2_long_clip_reaches_its_boundary_without_fixed_timeout(rewards):
     config = namespace['T1WBCForceEnvCfg']()
     config.__post_init__()
     assert config.terminations.time_out is None
-    assert config.terminations.anchor_pos.params == {'command_name': 'motion', 'threshold': .20}
+    assert config.terminations.anchor_pos.params == {'command_name': 'motion', 'threshold': .25}
     assert all(getattr(config.terminations, name) is guard for name, guard in guards.items())
     # Mixed clips use their own boundaries, including a 13.22-second clip.
     # Its final frame must remain reachable beyond the inherited 500-step limit.

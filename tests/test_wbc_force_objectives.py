@@ -35,7 +35,6 @@ def momentum_only_cfg(force_cfg):
     force_cfg.pelvis_weight = 0.
     force_cfg.foot_point_swing_weight = 0.
     force_cfg.foot_point_support_weight = 0.
-    force_cfg.foot_point_release_z_weight = 0.
     return force_cfg
 
 
@@ -76,7 +75,6 @@ def test_balance_qp_without_cartesian_tracking_ignores_independent_global_transl
     # Absolute sole-point tracking intentionally responds to this translation.
     force_cfg.foot_point_swing_weight = 0.
     force_cfg.foot_point_support_weight = 0.
-    force_cfg.foot_point_release_z_weight = 0.
     model = WBCACCTorchModel()
     state = standing_state(model)
     reference_q = state['q'].clone()
@@ -124,7 +122,18 @@ def test_production_feedback_matches_independent_cpu_path(force_cfg, anchor_inde
 
 
 @pytest.mark.parametrize('backend', ['batched', 'osqp'])
-def test_cartesian_reference_is_unnecessary_and_cannot_change_force_qp(momentum_only_cfg, backend):
+def test_cartesian_reference_is_unnecessary_and_cannot_change_force_qp(momentum_only_cfg, backend, monkeypatch):
+    if backend == 'osqp':
+        import osqp
+        original_setup = osqp.OSQP.setup
+
+        def deterministic_setup(self, **kwargs):
+            # Automatic rho-update intervals depend on wall time. Pin only this
+            # strict repeatability test; identical QPs otherwise can converge to
+            # slightly different numerical solutions under different CPU load.
+            return original_setup(self, **dict(kwargs, adaptive_rho_interval=25))
+
+        monkeypatch.setattr(osqp.OSQP, 'setup', deterministic_setup)
     state = standing_state(WBCACCTorchModel())
     # A momentum/posture controller requires no reference COM or body frames.
     reference = {k: state[k].clone() for k in ('q', 'v', 'momentum')}
