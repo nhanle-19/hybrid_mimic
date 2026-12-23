@@ -124,7 +124,7 @@ def configure_wbc_force(cfg):
 
 @configclass
 class T1WBCForceEnvCfg(T1WBCACCEnvCfg):
-    force_sampling: ForceSamplingCfg = ForceSamplingCfg(enabled=False)
+    force_sampling: ForceSamplingCfg = ForceSamplingCfg(enabled=True, length_weighted_after_iterations=5000)
 
     def __post_init__(self):
         super().__post_init__()

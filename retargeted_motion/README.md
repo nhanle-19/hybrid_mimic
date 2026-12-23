@@ -29,9 +29,10 @@ and transferred separately; frozen recipes remain in `configs/`. File validation
 is not a guarantee that every motion will be learned.
 
 Use `CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh` after activating
-`hybridmimic`. The launcher restores the December 9 QP/reward recipe with uniform
-clip draws, zero extra foot-point weights, no policy-mean penalty and the 25 cm
-height guard. See [the complete preparation, launch and review instructions](../docs/force_broad147_restart.md).
+`hybridmimic`. The launcher uses the December 9 QP/reward recipe with uniform
+clip draws for the first 5,000 PPO updates, followed by clip-length-weighted
+sampling. Extra foot-point weights and the policy-mean penalty are zero; the
+height guard is 25 cm. See [the complete preparation, launch and review instructions](../docs/force_broad147_restart.md).
 
 ## Small FORCE training selection
 

@@ -13,8 +13,9 @@ class ForceSamplingCfg:
 def clip_sampling_probabilities(lengths, iteration, cfg):
     """Return clip selection probabilities and whether length weighting is active.
 
-    Iteration is the number of completed PPO updates: 0..2999 use equal clips;
-    3000 onward use frame counts. All library clips share the same frame rate,
+    Iteration is the number of completed PPO updates. Draws stay uniform below
+    the configured threshold and use frame counts from that threshold onward.
+    All library clips share the same frame rate,
     so this is exactly proportional to duration. Phase sampling is separate.
     """
     threshold = cfg.length_weighted_after_iterations

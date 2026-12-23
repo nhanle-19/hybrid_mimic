@@ -15,15 +15,19 @@ release-Z has been removed. Posture gains are fixed at 225/30, relative COM gain
 is 40, pelvis weight is 5, and torque smoothing is zero.
 
 The running reward rate and weights match the December 9 recipe. The optional
-clearance reward is zero. Clip draws remain uniform, with the existing adaptive
-phase sampler and 20% frame-zero starts. Policy-mean regularization is zero and
+clearance reward is zero. Clip draws are uniform for the first 5,000 PPO
+updates, then proportional to clip length from completed update 5,000 onward.
+The existing adaptive phase sampler and 20% frame-zero starts are retained.
+Policy-mean regularization is zero and
 the reference-relative torso-height guard is 25 cm. Existing domain
 randomization, observation layout, PPO architecture and diagnostics are retained.
 The remaining ordinary XYZ objective is available through explicit nonzero
 weights for a future controlled experiment.
 
-The larger dataset, COM preparation and 10,000-update budget are intentional
-changes. This restart is not a controlled ablation of those changes or a
+The larger dataset, COM preparation, sampling switch after 5,000 updates and
+10,000-update budget are intentional changes. Runtime sampling is set by the
+launcher/environment; the uploaded motion files and their preparation manifests
+remain usable without rebuilding or retransferring the dataset. This restart is not a controlled ablation of those changes or a
 bit-for-bit recreation of the historical source tree.
 
 ## Frozen selection and preparation

@@ -588,9 +588,10 @@ python scripts/rsl_rl/train.py \
   agent.resume=false
 ```
 
-`--motion_dir` is an alias for `--motion_file`. Each reset selects a clip with
-equal probability, then samples its phase adaptively; 20% of starts are at that
-clip's frame zero. Each episode ends at its own clip boundary. Reference
+`--motion_dir` is an alias for `--motion_file`. FORCE defaults select clips
+with equal probability for the first 5,000 PPO updates, then proportional to
+clip length. Within the selected clip, phase sampling remains adaptive; 20% of
+starts are at that clip's frame zero. Each episode ends at its own clip boundary. Reference
 lookahead, derivative calculations and unloading lead-in remain within that
 clip. Running rewards use the same fixed rate for every clip. Each clip reports
 `WBCForce/Motion/<clip_name>/full_completion_percent` and `full_success_percent`
@@ -670,8 +671,9 @@ They explicitly retain equal clip selection, disable the later mean
 regularizer, and restore the December 9 training controller settings
 (torque smoothing `0`, torso-height guard `0.25 m`). The earlier `0.02`
 smoothing showcase was an evaluation override, not that run's training setting.
-The ordinary showcase launcher instead switches to length-weighted sampling,
-so it is not the launcher for this comparison.
+The ordinary showcase launcher starts a fresh policy with uniform clip
+selection. The broad147 launcher switches to length-weighted sampling after
+5,000 updates.
 
 The only reward difference is `swing_clearance`: disabled in `baseline` and
 weight `-0.1` in `clearance`. During whole-foot reference swing, a foot on the

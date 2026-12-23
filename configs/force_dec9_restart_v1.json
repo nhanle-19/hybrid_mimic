@@ -27,6 +27,7 @@
     "147-clip dataset instead of showcase30",
     "Softer COM preparation with 25 mm planned target cap, same fixed recipe for train/eval",
     "10000-iteration initial budget instead of 8000",
+    "Uniform clip selection for the first 5000 completed PPO updates, then probability proportional to clip length",
     "Current diagnostics and bug fixes retained; no attempt to reproduce a historical source tree bit for bit."
   ],
   "hydra_overrides": [
@@ -34,7 +35,8 @@
     "agent.num_steps_per_env=24",
     "agent.force_mean_regularization.coefficient=0.0",
     "env.force_reward_rate=2.5",
-    "env.force_sampling.enabled=false",
+    "env.force_sampling.enabled=true",
+    "env.force_sampling.length_weighted_after_iterations=5000",
     "env.terminations.anchor_pos.params.threshold=0.25",
     "env.actions.wbc_force.controller.foot_point_swing_weight=0.0",
     "env.actions.wbc_force.controller.foot_point_support_weight=0.0",
