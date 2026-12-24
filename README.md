@@ -2,8 +2,8 @@
 
 Two Booster T1 tasks learn reference-conditioned settings for a whole-body QP
 controller. WBC-ACC learns force caps and foot-acceleration tracking weights;
-WBC-FORCE learns force caps and optional posture gains. Current FORCE/FORCE2
-defaults enable ordinary reference-driven four-corner XYZ tracking.
+WBC-FORCE learns force caps. FORCE v0 uses Gaussian sampling; FORCE v1 uses
+bounded Beta sampling. Optional Cartesian tracking is disabled by default.
 
 | Use | Task |
 | --- | --- |
@@ -12,8 +12,10 @@ defaults enable ordinary reference-driven four-corner XYZ tracking.
 | ACC training | `Tracking-WBC-ACC-T1-v0` |
 | ACC evaluation | `Tracking-WBC-ACC-T1-Eval-v0` |
 | Standing controller test | `Standing-WBC-ACC-T1-v0` |
-| Default FORCE training (FORCE2-DR settings) | `Tracking-WBC-FORCE-T1-v0` |
-| FORCE evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v0` |
+| FORCE v0 training (Gaussian, domain randomization) | `Tracking-WBC-FORCE-T1-v0` |
+| FORCE v0 evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v0` |
+| FORCE v1 training (Beta, domain randomization) | `Tracking-WBC-FORCE-T1-v1` |
+| FORCE v1 evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v1` |
 | Legacy force-cap standing test | `Standing-WBC-FORCE-T1-v0` |
 
 The default baseline means `Tracking-Flat-T1-v0`; see
@@ -26,11 +28,59 @@ the corrected 147-motion library in `retargeted_motion/force_broad147_v1/train/`
 checkpoints to `logs/rsl_rl/force/`. `--task` can be omitted when calling
 `train.py` directly; a motion source is still required.
 
-Explicit `FORCE2` (nominal) and `FORCE2-DR` task names retain their settings and
-log folders. Archived pre-consolidation FORCE policies use
+Both FORCE2 versions and the FORCE2-DR alias are retired: their task registrations
+and `train_force2.sh` launcher have been removed. Shared controller code still lives
+in the `t1_wbc_force2` package; saved runs and historical source remain available. Archived pre-consolidation FORCE policies use
 `Tracking-WBC-FORCE-LEGACY-T1-v0` or `Tracking-WBC-FORCE-LEGACY-T1-Eval-v0`,
 with `logs/history/t1_wbc_force/`. Standing/toy FORCE fixtures retain their
 legacy controller. Retained checkpoints and saved run configs keep their original contents.
+
+### FORCE v1: PPO with Beta sampling
+
+`Tracking-WBC-FORCE-T1-v1` keeps FORCE's controller, observations, domain
+randomization and rewards, including the **−0.15 cap-change penalty**. Each of
+its eight corner actions has two learned, state-dependent Beta concentrations.
+Samples stay in `[0, 1]`; there is no Gaussian sample or sigmoid in this path:
+
+```text
+u ~ Beta(alpha, beta)
+cap = clip((u - 0.10) / 0.90, 0, 1)
+normal_force_limit = cap * one_robot_body_weight
+```
+
+Every sample at or below `0.10` produces **exactly zero** cap. PPO scores the
+original sampled `u`, with Beta log probabilities, entropy and old-to-new KL.
+Concentrations are `1 + softplus(network_output)`, capped at 1000, initially
+about 1.1; they learn both location and spread. Entropy weight is 0.001. At
+inference and ONNX/JIT export the policy returns `alpha / (alpha + beta)`;
+the controller then applies the same decoder. Export metadata records it.
+Beta bounds samples; temporal smoothness still depends on learning and the
+cap-change penalty. No hard slew limit is imposed.
+
+Start **fresh training**: Gaussian v0 checkpoints cannot resume as Beta v1.
+V1 supports eight force-cap actions with fixed posture gains. From the repository root:
+
+```bash
+conda activate hybridmimic
+wandb login  # Or use an existing WANDB_API_KEY.
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_beta.sh
+```
+
+The launcher sets writable caches, uses `--device cuda:0`, trains on
+`retargeted_motion/force_broad147_v1/train`, and passes
+`--logger wandb --log_project_name hybrid_mimic`. Checkpoints go to
+`logs/rsl_rl/force_beta/`. Use `bash scripts/train_force_beta.sh --dry-run` to
+inspect the command; trailing arguments override its defaults. The existing
+`train_force.sh` and CLI default continue to select Gaussian v0.
+
+Evaluate the newest Beta checkpoint on the fixed 16-motion suite with:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python scripts/eval_force_motion_suite.py \
+  --task Tracking-WBC-FORCE-T1-v1 \
+  --motions retargeted_motion/evaluation_hard16 \
+  --device cuda:0 --output outputs/evaluations/force/beta_hard16
+```
 
 See [the controller formulation and validation commands](docs/wbc_acc_controller.md).
 See [WBC-FORCE's learned force inequalities and commands](docs/wbc_force_controller.md).
@@ -310,9 +360,9 @@ rollout boundary, not coverage of every motion phase.
 
 ### Train WBC-FORCE
 
-The NN outputs **ten actions**: eight raw force caps (left sole corners 0–3,
-then right sole corners 0–3, in the stored `sole_vertices` order), followed by
-posture Kp/Kd adjustments. Decode each force cap with
+Gaussian FORCE v0 outputs **eight actions**: left sole corners 0–3, then right
+sole corners 0–3 in stored `sole_vertices` order. Optional learned posture gains
+add two actions. Beta v1 uses the bounded decoder described above. For v0, decode each cap with
 `c_i = clip((sigmoid(action_i)-0.1)/0.9, 0, 1)`; the QP enforces
 `0 <= Fz_i <= robot_mass * 9.81 * c_i` N independently at each corner.
 The Gaussian mean is the unrestricted linear actor output in training,
@@ -339,7 +389,7 @@ Momentum, posture, and pelvis tracking use the restored December 9 defaults.
 The optional Cartesian foot task defaults to zero weight. ACC, AUTHORITY, and the separate manual crawl controller retain their
 existing contact handling.
 
-Current FORCE/FORCE2, including `Tracking-WBC-FORCE2-T1-v1`, retains optional
+Current FORCE v0 and v1 retain optional
 **ordinary four-corner XYZ tracking**, disabled by default for the restart.
 When explicitly enabled, each corner requests
 `a_target = Kp * (p_ref - p_actual) + Kd * (v_ref - v_actual)` in the shared
@@ -353,7 +403,7 @@ relative-COM feedback ignores.
 
 The controller fields below live under `env.actions.wbc_force.controller` in
 Hydra overrides. These defaults apply to new launches through `train.py` and
-the FORCE/FORCE2 shell launchers. Fixed posture gains remain the default.
+the FORCE shell launchers. Fixed posture gains remain the default.
 Archived checkpoint evaluation restores supported recorded settings, with zero
 tracking weights for missing old fields. Removed release-Z settings are recorded
 as `removed_training_controller_settings`; a nonzero historical setting marks
@@ -589,8 +639,8 @@ python scripts/rsl_rl/train.py \
 ```
 
 `--motion_dir` is an alias for `--motion_file`. FORCE defaults select clips
-with equal probability for the first 5,000 PPO updates, then proportional to
-clip length. Within the selected clip, phase sampling remains adaptive; 20% of
+with equal probability throughout training (`env.force_sampling.enabled=false`).
+Within the selected clip, phase sampling remains adaptive; 20% of
 starts are at that clip's frame zero. Each episode ends at its own clip boundary. Reference
 lookahead, derivative calculations and unloading lead-in remain within that
 clip. Running rewards use the same fixed rate for every clip. Each clip reports
@@ -671,9 +721,8 @@ They explicitly retain equal clip selection, disable the later mean
 regularizer, and restore the December 9 training controller settings
 (torque smoothing `0`, torso-height guard `0.25 m`). The earlier `0.02`
 smoothing showcase was an evaluation override, not that run's training setting.
-The ordinary showcase launcher starts a fresh policy with uniform clip
-selection. The broad147 launcher switches to length-weighted sampling after
-5,000 updates.
+The ordinary showcase and broad147 launchers start fresh policies with uniform
+clip selection throughout training. Length-based selection is disabled.
 
 The only reward difference is `swing_clearance`: disabled in `baseline` and
 weight `-0.1` in `clearance`. During whole-foot reference swing, a foot on the
@@ -721,6 +770,21 @@ Console actual-lift and tracking percentages pool the latest rollout's samples,
 whereas episode success uses each ended attempt's accumulated history. Rates
 are omitted (`n/a`) when their denominator is empty.
 Sampling, contact, cap, and reward diagnostics are reported across all motions.
+
+Normal FORCE training skips legacy controller and motion-command summaries
+that the runner discards (`env.actions.wbc_force.log_step_diagnostics=false`).
+This also avoids reset-time CPU synchronization for those command metrics.
+Headless training with standard managers and no recorder skips duplicate
+episode reward/termination summaries and unused reward-display buffers; the
+reward terms still accumulate the same console/W&B rollout statistics, including
+per-motion completion and success. Required rewards, failure flags, resets,
+sampling, and QP validity checks are preserved. Explicit diagnostic recording
+retains full QP outputs. Set `log_step_diagnostics=true` to restore the legacy
+telemetry and anchor-aligned command targets for custom consumers; debug
+visualization also keeps those targets updated. Reference reads gather only
+active frames, avoiding repeated whole-library body-array copies. These changes
+take effect when a new training process starts; they do not modify a running job.
+
 By default (`--reference_mode points`), the actor receives 576 values:
 59 current reference values, four future sole-corner frames of 48 values each,
 five measured-state frames of 59 values each, and a separate 30-value reference
@@ -732,34 +796,11 @@ without measured robot state or randomized simulator inertials. All existing
 position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
 
-`Tracking-WBC-FORCE2-T1-v1` additionally keeps its 40 reference corner-clearance
-values and appends five signed **left-minus-right lowest-sole-corner height
-differences**, at offsets `(0, 1, 3, 5, 10)`, to both actor and critic. Positive
-means the left foot is higher; negative means the right is higher. Each value
-is in meters with observation scale `10`, matching the clearance block.
-The difference uses reference foot poses and stored sole vertices only: the
-shared COM and vertical translation cancel, so it needs no floor measurement
-or measured foot height. It is a continuous relative-height cue, with no lift
-threshold. The v1 points actor now has **621 inputs** (previously 616); its full
-reference variant has **665** (previously 660). Start a fresh training run for
-this layout. The contact evaluator and motion-suite evaluator retain the
-original inputs when loading older checkpoints from their saved configuration.
-
-Reference corner features and the left/right height difference are cached per
-motion frame and shared by actor and critic. Each observation still selects
-only its requested offsets. Editing the reference tensors or nominal COM
-parameters invalidates the corresponding cache. The controller also reuses
-fixed joint-axis matrices; its solver settings and control rates are unchanged.
-
-FORCE2 v1 training logs a compact set: weighted per-step reward components under
-`Rewards/`, full-motion completion/attempts, failures and left/right swing lift,
-requested-swing fraction and load under `Tracking/`, and QP failures under
-`Policy/`. Standard `Train/`, `Loss/`, `Policy/` and `Perf/` curves remain,
-including force-output mean regularization diagnostics. Per-motion sampling,
-per-corner noise and detailed contact breakdowns are omitted. Legacy step
-diagnostics discarded by the runner are skipped; explicit diagnostic recording
-still enables controller diagnostics. W&B receives one scalar batch per
-iteration, and PPO diagnostic scalars are transferred together after an update.
+FORCE v1 uses the same observation layout as FORCE v0. The retired FORCE2
+redesign's extra clearance/height-difference inputs and physical reward set
+are not part of Beta v1. Beta diagnostics include `Loss/beta_kl`,
+`Loss/beta_concentration`, and `Loss/beta_sample_std`; per-corner noise logging
+reports the actual state-dependent Beta standard deviation.
 
 For the full future-reference ablation, pass **`--reference_mode full`**.
 Every selected frame `(0, 1, 3, 5, 10)` then contains all 23 joint positions,
@@ -956,11 +997,14 @@ are conditioned on reference contact; the terminal prints their rollout means.
 This starting weight has not been validated by training and applies on the
 next training launch; existing running processes do not acquire it.
 
-The cap-change penalty weight is **-0.10**, reduced from -0.15 to allow faster
-adjustments. It still uses the mean squared change in decoded corner caps:
+The cap-change penalty weight is **-0.15**, increased from the December 9
+policy's -0.10 to make abrupt changes 50% more costly. The broad147 launcher
+sets the same weight explicitly. It uses the mean squared change in decoded corner caps:
 a 0.5 change costs 25 times as much as a 0.1 change in the same corners.
 The first action after reset is exempt. This discourages abrupt cap changes
 without imposing a hard rate limit; learned smoothness requires rollout checks.
+This applies on the next training launch; existing policies need further
+training. The historical lift-ablation launcher pins -0.10 for reproducibility.
 
 `foot_cap_consistency` has weight **-0.02**, reduced from -0.05, and encourages
 the four decoded caps on each foot to stay close, including when all four are
@@ -1010,7 +1054,7 @@ These three weights are balanced so lowering any one cap during **full
 whole-foot reference swing** improves their combined immediate reward, holding
 geometry and the previous action fixed. The capacity-cost slope is
 `0.10 * 0.75 = 0.075`; the largest opposing consistency and cap-change slopes
-sum to `0.02 * 1.5 + 0.10 * 2/8 = 0.055`. Reaching exact zero additionally
+sum to `0.02 * 1.5 + 0.15 * 2/8 = 0.0675`. Reaching exact zero additionally
 saves 2.5% of frame progress. This property does not assert monotonic total
 return: changing actions can change balance, physical forces and later tracking.
 The 1–5 mm transition has weaker unloading pressure. Current weights are
@@ -1115,7 +1159,7 @@ of clip length. Percentage diagnostics remain normalized for reporting only.
 These changes apply to future training; existing checkpoints retain their
 learned behavior until trained with the revised rewards.
 
-FORCE and both FORCE2 training variants disable the inherited fixed-duration termination:
+FORCE v0 and v1 disable the inherited fixed-duration termination:
 training attempts end at their selected clip's boundary or on a torso/QP
 failure. Long clips can therefore finish from frame zero without an
 `env.episode_length_s` override. This change applies to future training;
@@ -1125,7 +1169,7 @@ bootstrapping; that flag marks a successful reference boundary, not a time limit
 
 #### FORCE QP objectives
 
-Current FORCE/FORCE2 uses momentum-rate tracking, joint-posture acceleration
+Current FORCE uses momentum-rate tracking, joint-posture acceleration
 tracking, pelvis-orientation tracking, optional Cartesian sole-point XYZ
 tracking, acceleration regularization, and force-coefficient regularization.
 The point-task weights default to swing/support **0/0**, with torque smoothing **0**. The momentum target retains linear/angular
@@ -1165,12 +1209,12 @@ independent of position estimates.
 
 #### FORCE policy tracking gains
 
-FORCE, FORCE2 and FORCE2-DR default to **8 policy outputs**, one per sole corner,
+FORCE v0 and v1 default to **8 policy outputs**, one per sole corner,
 with **fixed posture Kp 225 and Kd 30**. The gain-deviation reward weight is **0**.
 These are WBC posture acceleration-target gains; actuator stiffness and damping
 remain zero.
 
-Setting `env.actions.wbc_force.controller.learned_posture_gains=true` explicitly
+For Gaussian v0, setting `env.actions.wbc_force.controller.learned_posture_gains=true` explicitly
 adds two posture-tracking actions, `u_kp, u_kd`, for **10 outputs**. Each gain is
 shared across all joints and updates at the policy/QP frequency:
 
@@ -1205,11 +1249,10 @@ Manual corner caps use zero gain actions and therefore the default PD gains.
 
 #### Default FORCE domain randomization
 
-`Tracking-WBC-FORCE-T1-v0` enables the full FORCE2-DR configuration by default. Its
+`Tracking-WBC-FORCE-T1-v0` and `Tracking-WBC-FORCE-T1-v1` enable domain randomization by default. The
 settings are in
 [`domain_randomization.py`](source/whole_body_tracking/whole_body_tracking/tasks/tracking/config/t1_wbc_force2/domain_randomization.py).
-Actuator PD gains stay zero. `Tracking-WBC-FORCE2-DR-T1-v0` remains an explicit
-alias with its original log folder; `Tracking-WBC-FORCE2-T1-v0` remains nominal.
+Actuator PD gains stay zero. The corresponding `Eval-v0` and `Eval-v1` tasks use nominal physics.
 Use the task selection to enable DR: changing only the action's
 `domain_randomization` field does not configure the physics, noise and delays.
 
@@ -1251,7 +1294,7 @@ hardware-calibrated sensor specifications or evidence of successful transfer.
 Control the shared sensor model with `env.actions.wbc_force.state_noise.enabled`
 and its `joint_position`, `joint_velocity`, `root_position`, `orientation`,
 `linear_velocity` and `angular_velocity` bounds. DR training enables it;
-nominal FORCE2 and default evaluations disable it. The QP retains nominal
+default evaluations disable it. The QP retains nominal
 COM, masses, inertias and friction 0.6, including on lower-friction randomized
 ground. The simulator's trunk COM offset is fixed in the trunk frame across
 episodes and is not supplied to the QP. This trains tolerance to a small
@@ -1292,7 +1335,7 @@ The contact evaluation suite defaults to FORCE and
 nominal physics without sensor noise or disturbances by default. Add
 `--state_noise moderate` to test shared actor/QP sensor noise with nominal physics;
 the report metadata records this scope. `Tracking-WBC-FORCE-T1-Eval-v0` and
-`Tracking-WBC-FORCE2-DR-T1-Eval-v0` also use nominal evaluation physics. These are baseline evaluations, not
+`Tracking-WBC-FORCE-T1-Eval-v1` also use nominal evaluation physics. These are baseline evaluations, not
 randomized robustness sweeps.
 
 The default selection for requests to run the **16-motion evaluation** is now
@@ -1785,11 +1828,11 @@ python scripts/eval_force_motion_suite.py --output outputs/force_contact_evaluat
 ```
 
 The default selects `logs/rsl_rl/force/` and evaluates its DR-trained policy
-under nominal physics. For FORCE2, add `--task Tracking-WBC-FORCE2-T1-v0`; this selects the newest
-checkpoint under `logs/rsl_rl/t1_wbc_force2/` and loads its observation layout.
+under nominal physics. For Beta v1, add `--task Tracking-WBC-FORCE-T1-v1`; this selects
+the newest checkpoint under `logs/rsl_rl/force_beta/`.
 For archived FORCE, use `--task Tracking-WBC-FORCE-LEGACY-T1-v0 --history` to select
-`logs/history/t1_wbc_force/`. FORCE2 and FORCE2-DR remain in the active tree;
-their normal/SPIDER and eight/ten-output variants are kept together. All tasks verify the saved policy and critic
+`logs/history/t1_wbc_force/`. Retired FORCE2 runs remain stored at their historical
+paths. All active tasks verify the saved policy and critic
 observation settings before rollout.
 
 The suite selects the highest checkpoint iteration in the newest run, verifies
@@ -2259,7 +2302,8 @@ python scripts/compare_tracking.py \
   --controller_label wbc_acc
 ```
 
-The active tree contains `logs/rsl_rl/force/` for new default training,
+The active tree contains `logs/rsl_rl/force/` for Gaussian v0 and
+`logs/rsl_rl/force_beta/` for Beta v1, plus historical
 `logs/rsl_rl/t1_wbc_force2/` for all retained FORCE2 runs, and
 `logs/rsl_rl/t1_wbc_force2_dr/` for retained FORCE2-DR runs. Older task types
 are under `logs/history/`, with one final checkpoint per substantive run plus

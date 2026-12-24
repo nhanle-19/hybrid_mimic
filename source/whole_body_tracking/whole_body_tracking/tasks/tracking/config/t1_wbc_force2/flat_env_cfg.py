@@ -49,8 +49,9 @@ class WBCForceRewardsCfg:
     # equally. Full sole-position tracking still requests the complete motion.
     swing_clearance = RewardTermCfg(func=SwingClearancePenalty, weight=0.,
                                    params={'swing_clearance': .005, 'lift_clearance': .005})
-    # Allow faster cap adjustment while squared changes discourage large jumps.
-    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.1)
+    # Strengthen temporal smoothing while retaining the full-swing unloading
+    # preference against the combined change and corner-consistency penalties.
+    action_change = RewardTermCfg(func=ForceActionChangePenalty, weight=-.15)
     # A maximum flat-foot split costs 2% of frame progress per foot. Reference
     # tilt permits stronger lower-edge caps in support, fading out at liftoff.
     # Disable per foot once both reference and actual lowest corners exceed 5 mm.
@@ -93,6 +94,9 @@ def configure_wbc_force(cfg):
     previous = cfg.actions.wbc_acc
     cfg.actions = WBCForceActionsCfg()
     cfg.actions.wbc_force.record_diagnostics = previous.record_diagnostics
+    # MotionOnPolicyRunner discards extras['log']; useful FORCE statistics are
+    # accumulated separately. Explicit diagnostic recording still enables it.
+    cfg.actions.wbc_force.log_step_diagnostics = False
     cfg.actions.wbc_force.standing_only = previous.standing_only
     # Store exactly one policy interval of ground-filtered normal forces.
     # Nonzero history makes Isaac Lab update these sensors every physics step;
@@ -124,7 +128,8 @@ def configure_wbc_force(cfg):
 
 @configclass
 class T1WBCForceEnvCfg(T1WBCACCEnvCfg):
-    force_sampling: ForceSamplingCfg = ForceSamplingCfg(enabled=True, length_weighted_after_iterations=5000)
+    # Keep equal clip selection throughout training, including resumed runs.
+    force_sampling: ForceSamplingCfg = ForceSamplingCfg(enabled=False, length_weighted_after_iterations=5000)
 
     def __post_init__(self):
         super().__post_init__()

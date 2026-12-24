@@ -588,7 +588,7 @@ def test_force2_reward_configuration_replaces_joint_tracking(rewards, reward_con
     assert config.swing_contact_force.params == {'swing_clearance': .005}
     assert config.swing_force.params == {'clearance_start': .001, 'clearance_full': .005,
         'unload_lead_time': 0., 'capacity_exponent': 1., 'nonzero_fraction': .25}
-    assert config.action_change.weight == -.1
+    assert config.action_change.weight == -.15
     assert config.foot_cap_consistency.func is rewards.FootCapConsistencyPenalty
     assert config.foot_cap_consistency.weight == -.02
     assert config.foot_cap_consistency.params == {

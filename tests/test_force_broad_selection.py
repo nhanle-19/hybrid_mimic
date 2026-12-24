@@ -66,12 +66,16 @@ def test_reject_hard16_source_variant_in_training(selection, frozen):
         builder.audit_splits(selection, frozen)
 
 
-def test_launcher_preserves_frozen_recipe_and_allows_explicit_overrides():
+def test_launcher_uses_stronger_cap_penalty_and_uniform_sampling_and_allows_overrides():
     recipe = json.loads((ROOT/'configs/force_dec9_restart_v1.json').read_text())
     result = subprocess.run(['bash', str(ROOT/'scripts/train_force.sh'), '--dry-run'],
                             text=True, capture_output=True, check=True)
     args = shlex.split(result.stdout)
-    assert [a for a in args if '=' in a] == recipe['hydra_overrides']
+    replacements = {'env.rewards.action_change.weight=-0.1': 'env.rewards.action_change.weight=-0.15',
+                    'env.force_sampling.enabled=true': 'env.force_sampling.enabled=false'}
+    expected = [replacements.get(a, a) for a in recipe['hydra_overrides']
+                if not a.startswith('env.force_sampling.length_weighted_after_iterations=')]
+    assert [a for a in args if '=' in a] == expected
     for flag, expected in [('--task',recipe['task']), ('--motion_dir',recipe['restart']['motion_dir']),
                            ('--logger','wandb'), ('--log_project_name','hybrid_mimic'),
                            ('--device','cuda:0'), ('--seed','42')]:

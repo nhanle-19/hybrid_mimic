@@ -46,13 +46,21 @@ def encode_contact_values_numpy(capacities):
                     np.where(capacities == 1, CONTACT_FULL_ACTION, actions))
 
 
-def force_action_transform():
-    return {'type': 'sigmoid_lower_dead_zone', 'epsilon': CONTACT_DEAD_ZONE,
+def force_action_transform(mapping='sigmoid'):
+    if mapping not in ('sigmoid', 'beta'):
+        raise ValueError(f'Unknown FORCE action mapping: {mapping}')
+    return {'type': mapping+'_lower_dead_zone', 'epsilon': CONTACT_DEAD_ZONE,
             'denominator': FORCE_CAP_DENOMINATOR, 'endpoints': [0., 1.]}
 
 
-def decode_force_values(actions):
+def decode_force_values(actions, mapping='sigmoid'):
     """Eight corner caps use /0.9; archived region policies retain their mapping."""
+    if mapping == 'beta':
+        if actions.shape[-1] != 8:
+            raise ValueError('Beta FORCE requires eight bounded samples')
+        return ((actions-CONTACT_DEAD_ZONE)/FORCE_CAP_DENOMINATOR).clamp(0., 1.)
+    if mapping != 'sigmoid':
+        raise ValueError(f'Unknown FORCE action mapping: {mapping}')
     if actions.shape[-1] == 10:
         actions = actions[..., :8]  # FORCE2 appends posture Kp/Kd actions.
     if actions.shape[-1] != 8:
@@ -60,9 +68,15 @@ def decode_force_values(actions):
     return ((actions.sigmoid()-CONTACT_DEAD_ZONE)/FORCE_CAP_DENOMINATOR).clamp(0., 1.)
 
 
-def encode_force_values(capacities):
+def encode_force_values(capacities, mapping='sigmoid'):
     """Encode manual corner fractions; the full cap uses floating-point saturation."""
     import torch
+    if mapping == 'beta':
+        if capacities.shape[-1] != 8:
+            raise ValueError('Beta FORCE requires eight caps')
+        return torch.where(capacities == 0, 0., CONTACT_DEAD_ZONE+FORCE_CAP_DENOMINATOR*capacities)
+    if mapping != 'sigmoid':
+        raise ValueError(f'Unknown FORCE action mapping: {mapping}')
     if capacities.shape[-1] != 8:
         return encode_contact_values(capacities)
     probability = CONTACT_DEAD_ZONE+FORCE_CAP_DENOMINATOR*capacities
@@ -70,8 +84,14 @@ def encode_force_values(capacities):
                        torch.where(capacities == 1, FORCE_FULL_ACTION, torch.logit(probability)))
 
 
-def decode_force_values_numpy(actions):
+def decode_force_values_numpy(actions, mapping='sigmoid'):
     actions = np.asarray(actions, dtype=np.float64)
+    if mapping == 'beta':
+        if actions.shape[-1] != 8:
+            raise ValueError('Beta FORCE requires eight bounded samples')
+        return np.clip((actions-CONTACT_DEAD_ZONE)/FORCE_CAP_DENOMINATOR, 0., 1.)
+    if mapping != 'sigmoid':
+        raise ValueError(f'Unknown FORCE action mapping: {mapping}')
     if actions.shape[-1] == 10:
         actions = actions[..., :8]
     if actions.shape[-1] != 8:

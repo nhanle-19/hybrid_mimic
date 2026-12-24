@@ -14,10 +14,13 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         super().__init__(cfg, env)
         self._compact_logging = (hasattr(env.cfg, 'physical_reward')
                                  and not env.cfg.actions.wbc_force.record_diagnostics)
-        if self._compact_logging:
-            # Preserve the parent's single-clip sampler diagnostics, but stop
-            # computing/reset-aggregating tracking metrics the runner discards.
-            self.metrics = {key: value for key, value in self.metrics.items() if key.startswith('sampling_')}
+        action_cfg = getattr(getattr(env.cfg, 'actions', None), 'wbc_force', None)
+        self._skip_legacy_metrics = action_cfg is not None and not (
+            action_cfg.record_diagnostics or getattr(action_cfg, 'log_step_diagnostics', False))
+        if self._skip_legacy_metrics:
+            # FORCE publishes ForceMetrics instead. An empty dict also avoids
+            # the parent's reset-time mean().item() synchronization per metric.
+            self.metrics.clear()
         if self.motion.num_clips > 1:
             counts = [int((end-start)*env.step_dt)+1 for start, end in self.motion.clip_slices]
             self.clip_bin_slices = []
@@ -43,8 +46,15 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
         self.set_sampling_iteration(0)
 
     def _update_metrics(self):
-        if not getattr(self, '_compact_logging', False):
+        if not getattr(self, '_skip_legacy_metrics', False):
             super()._update_metrics()
+
+    def _update_relative_reference(self):
+        # FORCE rewards/observations use world or COM-relative targets. The
+        # inherited anchor-aligned targets only feed legacy metrics and debug
+        # visualization. Retain them when either diagnostic path is requested.
+        if not self._skip_legacy_metrics or getattr(self.cfg, 'debug_vis', False):
+            super()._update_relative_reference()
 
     def set_sampling_iteration(self, iteration):
         probabilities, weighted = clip_sampling_probabilities(self.motion.clip_lengths, iteration, self.sampling_cfg)
@@ -83,7 +93,7 @@ class WBCForceTrainingMotion(WBCACCTrainingMotion):
                   /self.counts_per_bin[sampled]*(lengths-1)).long()
         frames = torch.where(torch.rand(len(env_ids), device=self.device) < probability, 0, frames)
         self.time_steps[env_ids] = starts+frames
-        if self._compact_logging:
+        if self._skip_legacy_metrics:
             return
         probabilities *= 1.-probability
         for clip, (start, _) in enumerate(self.clip_bin_slices):

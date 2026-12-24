@@ -121,42 +121,44 @@ class MotionCommand(CommandTerm):
 
     @property
     def body_pos_w(self) -> torch.Tensor:
-        return self.motion.body_pos_w[self.time_steps] + self._env.scene.env_origins[:, None, :]
+        # Select active frames and bodies together. Selecting bodies from the
+        # entire library first copies every reference frame on each access.
+        return self.motion._body_pos_w[self.time_steps[:, None], self.body_indexes] + self._env.scene.env_origins[:, None, :]
     
     @property
     def contact_state(self) -> torch.Tensor:
-        body_pos_w = self.motion.body_pos_w[self.time_steps] + self._env.scene.env_origins[:, None, :]
+        body_pos_w = self.body_pos_w
         eef_pos_z = body_pos_w[:, self.eef_indexes, 2]
         thresh = THRESH
         return (eef_pos_z < thresh).to(torch.float32)
 
     @property
     def body_quat_w(self) -> torch.Tensor:
-        return self.motion.body_quat_w[self.time_steps]
+        return self.motion._body_quat_w[self.time_steps[:, None], self.body_indexes]
 
     @property
     def body_lin_vel_w(self) -> torch.Tensor:
-        return self.motion.body_lin_vel_w[self.time_steps]
+        return self.motion._body_lin_vel_w[self.time_steps[:, None], self.body_indexes]
 
     @property
     def body_ang_vel_w(self) -> torch.Tensor:
-        return self.motion.body_ang_vel_w[self.time_steps]
+        return self.motion._body_ang_vel_w[self.time_steps[:, None], self.body_indexes]
 
     @property
     def anchor_pos_w(self) -> torch.Tensor:
-        return self.motion.body_pos_w[self.time_steps, self.motion_anchor_body_index] + self._env.scene.env_origins
+        return self.motion._body_pos_w[self.time_steps, self.body_indexes[self.motion_anchor_body_index]] + self._env.scene.env_origins
 
     @property
     def anchor_quat_w(self) -> torch.Tensor:
-        return self.motion.body_quat_w[self.time_steps, self.motion_anchor_body_index]
+        return self.motion._body_quat_w[self.time_steps, self.body_indexes[self.motion_anchor_body_index]]
 
     @property
     def anchor_lin_vel_w(self) -> torch.Tensor:
-        return self.motion.body_lin_vel_w[self.time_steps, self.motion_anchor_body_index]
+        return self.motion._body_lin_vel_w[self.time_steps, self.body_indexes[self.motion_anchor_body_index]]
 
     @property
     def anchor_ang_vel_w(self) -> torch.Tensor:
-        return self.motion.body_ang_vel_w[self.time_steps, self.motion_anchor_body_index]
+        return self.motion._body_ang_vel_w[self.time_steps, self.body_indexes[self.motion_anchor_body_index]]
 
     @property
     def robot_joint_pos(self) -> torch.Tensor:
@@ -259,6 +261,10 @@ class MotionCommand(CommandTerm):
         if start_probability > 0.:
             from_start = torch.rand(len(env_ids), device=self.device) < start_probability
             self.time_steps[env_ids] = torch.where(from_start, 0, self.time_steps[env_ids])
+
+        if not self.metrics:
+            return
+        if start_probability > 0.:
             # Bin metrics describe the complete mixture, including frame-zero starts.
             sampling_probabilities = sampling_probabilities*(1.-start_probability)
             sampling_probabilities[0] += start_probability
@@ -355,6 +361,15 @@ class MotionCommand(CommandTerm):
 
     def _update_command(self):
         self._resample_command(self._advance_time_steps())
+        self._update_relative_reference()
+
+        self.bin_failed_count = (
+            self.cfg.adaptive_alpha * self._current_bin_failed + (1 - self.cfg.adaptive_alpha) * self.bin_failed_count
+        )
+        self._current_bin_failed.zero_()
+
+    def _update_relative_reference(self):
+        """Anchor-aligned targets used by baseline tracking and visualization."""
 
         anchor_pos_w_repeat = self.anchor_pos_w[:, None, :].repeat(1, len(self.cfg.body_names), 1)
         anchor_quat_w_repeat = self.anchor_quat_w[:, None, :].repeat(1, len(self.cfg.body_names), 1)
@@ -367,11 +382,6 @@ class MotionCommand(CommandTerm):
 
         self.body_quat_relative_w = quat_mul(delta_ori_w, self.body_quat_w)
         self.body_pos_relative_w = delta_pos_w + quat_apply(delta_ori_w, self.body_pos_w - anchor_pos_w_repeat)
-
-        self.bin_failed_count = (
-            self.cfg.adaptive_alpha * self._current_bin_failed + (1 - self.cfg.adaptive_alpha) * self.bin_failed_count
-        )
-        self._current_bin_failed.zero_()
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:

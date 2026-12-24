@@ -14,9 +14,7 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--task', choices=('Tracking-WBC-FORCE-T1-v0', 'Tracking-WBC-FORCE-LEGACY-T1-v0',
-                                      'Tracking-WBC-FORCE2-T1-v0',
-                                      'Tracking-WBC-FORCE2-T1-v1',
-                                      'Tracking-WBC-FORCE2-DR-T1-v0'),
+                                      'Tracking-WBC-FORCE-T1-v1'),
                     default='Tracking-WBC-FORCE-T1-v0')
 parser.add_argument('--checkpoint', required=True, type=Path)
 parser.add_argument('--motion_file', required=True, type=Path)
@@ -65,14 +63,14 @@ parser.add_argument('--qp_updates_per_policy', type=int, default=1,
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 if args.reference_unload_lead_steps is not None:
-    if args.task != 'Tracking-WBC-FORCE2-T1-v1' or args.manual_labels:
-        parser.error('Reference unloading probe requires FORCE2 v1 learned policy, without manual labels')
+    if 'LEGACY' in args.task or args.manual_labels:
+        parser.error('Reference unloading probe requires a FORCE learned policy, without manual labels')
     if not 0 <= args.reference_unload_lead_steps <= 10:
         parser.error('Reference unloading lead must be between 0 and 10 policy steps')
     if not math.isfinite(args.reference_unload_height) or args.reference_unload_height <= 0:
         parser.error('Reference unloading height must be finite and positive')
 if args.state_noise != 'none' and 'LEGACY' in args.task:
-    parser.error('Shared state noise requires FORCE/FORCE2, not archived LEGACY tasks')
+    parser.error('Shared state noise requires FORCE v0/v1, not archived LEGACY tasks')
 if args.qp_updates_per_policy < 1:
     parser.error('QP updates per policy must be positive')
 if args.qp_updates_per_policy > 1 and args.state_noise != 'none':
@@ -122,7 +120,7 @@ import whole_body_tracking.tasks  # noqa: F401
 from whole_body_tracking.tasks.tracking.config.t1_wbc_acc.motion import WBCACCSinglePassMotion
 from whole_body_tracking.utils.wbc_acc_contact_policy import FEET, sole_vertices, finite_difference
 from whole_body_tracking.utils.wbc_acc_gpu_control import relative_com_momentum_rate
-from whole_body_tracking.utils.wbc_contact_mapping import decode_force_values
+from whole_body_tracking.utils.wbc_contact_mapping import decode_force_values, encode_force_values
 
 
 def array(value):
@@ -153,7 +151,7 @@ def configure_nominal_evaluation(cfg):
         cfg.actions.wbc_force.state_noise.enabled = False
     if not getattr(cfg.actions.wbc_force, 'domain_randomization', False):
         return
-    nominal = load_cfg_from_registry('Tracking-WBC-FORCE2-T1-v0', 'env_cfg_entry_point')
+    nominal = load_cfg_from_registry('Tracking-WBC-FORCE-T1-Eval-v0', 'env_cfg_entry_point')
     cfg.events = nominal.events
     cfg.scene.robot = nominal.scene.robot
     cfg.scene.terrain = nominal.scene.terrain
@@ -362,6 +360,10 @@ def configure_checkpoint_feedback(controller, saved_controller):
     # A removed objective must never be revived by an archived checkpoint.
     # Return its historical value so evaluation records the controller change.
     removed = {}
+    if hasattr(controller, 'action_mapping'):
+        mapping = saved_controller.setdefault('action_mapping', 'sigmoid')
+        if mapping != controller.action_mapping:
+            raise ValueError('Checkpoint action mapping differs from the selected FORCE task')
     name = 'foot_point_release_z_weight'
     if name in saved_controller:
         value = saved_controller[name]
@@ -465,7 +467,7 @@ def main():
         print('[CONTACT EVAL] Explicit controller overrides: '+json.dumps(controller_overrides), flush=True)
     saved_agent = yaml.safe_load((checkpoint.parent/'params/agent.yaml').read_text())
     if saved_agent['policy']['class_name'] != agent.policy.class_name:
-        raise ValueError('Checkpoint predates the bounded FORCE mean and /0.9 cap mapping; train a fresh policy')
+        raise ValueError('Checkpoint policy differs from the selected task; FORCE v1 requires a Beta checkpoint')
     agent_config = agent.to_dict()
     for key in ('policy', 'empirical_normalization', 'algorithm'):
         agent_config[key] = saved_agent[key]
@@ -509,14 +511,16 @@ def main():
             policy = runner.get_inference_policy(device=base.device)
         else:
             manual_actions = torch.as_tensor(manual_actions, device=base.device)
+            if getattr(term.cfg.controller, 'action_mapping', 'sigmoid') == 'beta':
+                manual_actions = encode_force_values(decode_force_values(manual_actions), 'beta')
             if term.action_dim == 10:
                 manual_actions = torch.cat((manual_actions, manual_actions.new_zeros((len(manual_actions), 2))), -1)
         with torch.inference_mode():
             term._reference_states()
             unload_mask = None
             if args.reference_unload_lead_steps is not None:
-                from whole_body_tracking.tasks.tracking.config.t1_wbc_force2_redesign.reward_terms import reference_geometry
-                reference_height = reference_geometry(base)['height'].amin(-1)
+                from whole_body_tracking.tasks.tracking.config.t1_wbc_force2.reward_terms import _reference_clearance
+                reference_height = _reference_clearance(base)[0].reshape(-1, 2, 4).amin(-1)
                 airborne = reference_height > args.reference_unload_height
                 unload_mask = airborne.clone()
                 for lead in range(1, args.reference_unload_lead_steps+1):
@@ -547,12 +551,13 @@ def main():
                 chosen = policy(obs) if manual_actions is None else manual_actions[frame:frame+1]
                 if unload_mask is not None:
                     chosen = chosen.clone()
+                    zero_action = 0. if getattr(term.cfg.controller, 'action_mapping', 'sigmoid') == 'beta' else -3.
                     chosen[:, :8] = torch.where(unload_mask[frame].repeat_interleave(4)[None],
-                                               chosen.new_tensor(-3.), chosen[:, :8])
+                                               chosen.new_tensor(zero_action), chosen[:, :8])
                 if not torch.isfinite(chosen).all() or not torch.isfinite(obs).all():
                     raise RuntimeError('Nonfinite policy input/output')
                 rec = dict(frame=frame, raw_action=array(chosen[0]),
-                           cap=array(decode_force_values(chosen).reshape(-1, 2, 4)[0]),
+                           cap=array(decode_force_values(chosen, getattr(term.cfg.controller, 'action_mapping', 'sigmoid')).reshape(-1, 2, 4)[0]),
                            actual_q=array(state['q'][0]), reference_q=array(term.references['q'][frame]),
                            actual_v=array(state['v'][0]), controller_q=array(controller_state['q'][0]),
                            controller_v=array(controller_state['v'][0]), actual_com=array(state['com'][0]),

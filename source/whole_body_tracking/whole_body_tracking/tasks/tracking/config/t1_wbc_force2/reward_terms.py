@@ -17,6 +17,11 @@ from whole_body_tracking.utils.wbc_force_learning import (
 )
 
 
+def _decode_caps(env):
+    controller = env.action_manager.get_term('wbc_force').cfg.controller
+    return decode_force_values(env.action_manager.action, getattr(controller, 'action_mapping', 'sigmoid'))
+
+
 def _metrics(env):
     if not hasattr(env, '_wbc_force_metrics'):
         env._wbc_force_metrics = ForceMetrics()
@@ -274,7 +279,7 @@ class MotionCompletionReward(_FixedRateTerm):
 
     def _record_step_metrics(self, env, frame, first, credited, new_frame):
         reference = _reference_clearance(env)[0][frame]
-        caps = decode_force_values(env.action_manager.action)
+        caps = _decode_caps(env)
         if caps.shape[-1] == 8:
             for i, side in enumerate(('left', 'right')):
                 for corner in range(4):
@@ -416,7 +421,7 @@ class SwingForcePenalty(_FixedRateTerm):
 
     def __call__(self, env, command_name='motion', clearance_start=.001, clearance_full=.005,
                  unload_lead_time=0., capacity_exponent=1., nonzero_fraction=.25):
-        caps = decode_force_values(env.action_manager.action)
+        caps = _decode_caps(env)
         frames = self.command.time_steps
         capacity = ((1.-self.nonzero_fraction)*self.unloading_weight[frames]
                     *caps.pow(self.capacity_exponent)).sum(-1)*self.scale
@@ -475,7 +480,7 @@ class FootCapConsistencyPenalty(_FixedRateTerm):
 
     def __call__(self, env, command_name='motion', tilt_height_scale=.02,
                  clearance_start=.001, clearance_full=.005, lift_clearance=.005):
-        caps = decode_force_values(env.action_manager.action).reshape(-1, 2, 4)
+        caps = _decode_caps(env).reshape(-1, 2, 4)
         delta = caps[..., self.pairs[0]]-caps[..., self.pairs[1]]
         allowance = self.tilt_allowance[self.command.time_steps]
         # Distance from [min(allowance, 0), max(allowance, 0)]: equality stays
@@ -512,7 +517,7 @@ class FalseZeroPenalty(_FixedRateTerm):
             cfg.params.get('clearance_start', .001), cfg.params.get('clearance_full', .005))
 
     def __call__(self, env, command_name='motion', clearance_start=.001, clearance_full=.005):
-        caps = decode_force_values(env.action_manager.action)
+        caps = _decode_caps(env)
         cost = (self.contact_weight[self.command.time_steps]*(caps == 0)).sum(-1)
         value = cost*self.scale
         _metrics(env).mean('Reward/false_zero_points_per_step', value*env.step_dt*self.cfg.weight)
@@ -551,7 +556,7 @@ class SupportDeficitPenalty(_FixedRateTerm):
     def __call__(self, env, command_name='motion', contact_clearance=.001):
         contact = self.contact[self.command.time_steps]
         active = contact.any(-1)
-        caps = decode_force_values(env.action_manager.action)
+        caps = _decode_caps(env)
         capacity = (caps*self.action.normal_force_max*contact).sum(-1)
         requested = self.action.requested_support_force
         deficit = torch.where(active, (requested-capacity).clamp_min(0.), 0.)
@@ -831,11 +836,11 @@ class ForceActionChangePenalty(_FixedRateTerm):
     """Squared decoded-cap changes, excluding the first action after reset."""
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
-        self.previous = torch.zeros_like(decode_force_values(env.action_manager.action))
+        self.previous = torch.zeros_like(_decode_caps(env))
         self.valid = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
     def __call__(self, env, command_name='motion'):
-        caps = decode_force_values(env.action_manager.action)
+        caps = _decode_caps(env)
         penalty = (caps-self.previous).square().mean(-1)
         penalty = torch.where(self.valid, penalty, 0.)
         self.previous.copy_(caps)

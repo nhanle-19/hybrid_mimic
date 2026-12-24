@@ -104,7 +104,8 @@ def test_action_history_uses_sent_torque_joint_order_holds_and_partial_resets(no
     seen = []
     original = term.solver.solve
     def solve(*args, **kwargs):
-        seen.append({key: value.clone() for key, value in kwargs.items()})
+        seen.append({key: value.clone() if isinstance(value, torch.Tensor) else value
+                     for key, value in kwargs.items()})
         return original(*args, **kwargs)
     term.solver.solve = solve
     term.process_actions(torch.zeros(3, 8))

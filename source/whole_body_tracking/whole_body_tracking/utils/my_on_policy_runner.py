@@ -16,6 +16,7 @@ from whole_body_tracking.utils.distributed_training import (
     DistributedEmpiricalNormalization, normalize_global_advantages, state_fingerprint,
 )
 from whole_body_tracking.utils.force_ppo import force_ppo_updater
+from whole_body_tracking.utils.beta_ppo import install_beta_ppo
 from whole_body_tracking.utils.force_logging import BatchedWandbSummaryWriter, compact_force2_metrics
 
 
@@ -39,6 +40,14 @@ class MotionOnPolicyRunner(OnPolicyRunner):
         self.compact_logging = hasattr(env.unwrapped.cfg, 'physical_reward')
         self.registry_name = registry_name
         self._force_sampling_iteration = self.current_learning_iteration
+        if getattr(self.alg.policy, 'action_distribution', None) == 'beta':
+            controller = env.unwrapped.cfg.actions.wbc_force.controller
+            if controller.action_mapping != 'beta' or controller.learned_posture_gains:
+                raise ValueError('Beta PPO requires the eight-action Beta FORCE environment')
+            regularization = train_cfg.get('force_mean_regularization') or {}
+            if regularization.get('coefficient', 0.):
+                raise ValueError('Gaussian mean regularization is incompatible with Beta PPO')
+            install_beta_ppo(self.alg)
         self._local_update = self.alg.update
         if train_cfg.get('force_mean_regularization') is not None:
             self._local_update = force_ppo_updater(self.alg, train_cfg['force_mean_regularization'])
@@ -183,7 +192,7 @@ class MotionOnPolicyRunner(OnPolicyRunner):
                   +percent('full_motion_completion_percent'))
             return
         policy = self.alg.policy
-        std = policy.std if hasattr(policy, 'std') else policy.log_std.exp()
+        std = policy.action_std.detach().mean(0)
         per_foot = std[:8].reshape(2, -1)
         if std.numel() == 10:
             for i, name in enumerate(('kp', 'kd')):

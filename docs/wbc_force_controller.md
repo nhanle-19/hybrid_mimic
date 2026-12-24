@@ -1,7 +1,17 @@
 # Legacy WBC-FORCE: learned normal-force inequalities
 
-The default `Tracking-WBC-FORCE-T1-v0` now uses FORCE2-DR settings, with full
-domain randomization, sole-point/COM tracking and ten policy outputs.
+`Tracking-WBC-FORCE-T1-v1` adds bounded Beta sampling to PPO. Each sampled
+value `u` in `[0, 1]` decodes to `cap = clip((u - 0.1) / 0.9, 0, 1)`;
+the QP uses the same per-corner physical limit below. Thus `[0, 0.1]` gives
+exact zero. Inference returns the Beta mean before decoding. V1 supports
+fixed posture gains and requires fresh training; it keeps the −0.15
+cap-change penalty. See [launch and evaluation instructions](../README.md#force-v1-ppo-with-beta-sampling).
+Both FORCE2 versions and the DR alias are retired; their task registrations
+and training launcher are removed. The Gaussian equations below apply to v0
+and archived policies where indicated.
+
+The default `Tracking-WBC-FORCE-T1-v0` uses domain randomization,
+sole-point/COM rewards and eight policy outputs with fixed posture gains.
 See [current FORCE training](../README.md#train-wbc-force) for its setup and
 `bash scripts/train_force.sh` launcher. New runs use `logs/rsl_rl/force/`.
 This document describes the archived eight-output controller, available as
@@ -63,7 +73,7 @@ on the robot from the horizontal ground. The NN selects upper bounds; the QP
 chooses the predicted force within those bounds. These are hard inequalities in
 the QP, not force-target penalties or desired force commands.
 
-The current FORCE/FORCE2 tasks use five objective terms: centroidal momentum-rate
+The current FORCE v0/v1 tasks use five objective terms: centroidal momentum-rate
 tracking, joint-posture acceleration tracking, pelvis-orientation tracking,
 acceleration regularization, and contact-force coefficient regularization.
 The desired momentum rate is:
@@ -259,7 +269,7 @@ not reverse the earlier result for the loaded, upright sliding fixture.
 ## Learning
 
 The reward formulas and observation sizes below describe the archived
-`t1_wbc_force` implementation. Current `Tracking-WBC-FORCE-T1-v0` and FORCE2
+`t1_wbc_force` implementation. Current FORCE v0 and v1
 tasks use `t1_wbc_force2`: all running terms share a fixed **2.5 points/s** scale
 (**0.05 per step at 50 Hz**) instead of `100 / clip_frame_count`. Failure costs
 **5% of the full selected clip's potential alive reward**, independent of sampled
@@ -468,7 +478,7 @@ The historical legacy controller defaults are posture gains 1600/40 with weight 
 CoM position gain 40, linear/angular momentum gains 10/15, momentum weights
 `[1, 1, 1, 10, 10, 10]`, and pelvis gains 60/12 with weight 5. Legacy two-foot
 training and eight-region crawl replay read that configuration. Current
-FORCE/FORCE2 uses posture gains 225/30, global COM-position gain 0, relative
+FORCE v0/v1 uses posture gains 225/30, global COM-position gain 0, relative
 COM-position gain 40 (slower reference foot), and pelvis weight 5 with gains
 60/12, with the same momentum gains and weights. Motion-specific
 gain overrides are unnecessary; their different contact handling and physical

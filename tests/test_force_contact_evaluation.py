@@ -177,8 +177,7 @@ def test_invalid_gain_rejected_before_starting_evaluation(tmp_path, monkeypatch,
     (None, 'force'),
     ('Tracking-WBC-FORCE-T1-v0', 'force'),
     ('Tracking-WBC-FORCE-LEGACY-T1-v0', 't1_wbc_force'),
-    ('Tracking-WBC-FORCE2-T1-v0', 't1_wbc_force2'),
-    ('Tracking-WBC-FORCE2-DR-T1-v0', 't1_wbc_force2_dr'),
+    ('Tracking-WBC-FORCE-T1-v1', 'force_beta'),
 ])
 @pytest.mark.parametrize('history', [False, True])
 def test_task_selects_its_checkpoint_and_checks_archived_results(tmp_path, monkeypatch, task, experiment, history):
@@ -312,7 +311,7 @@ def test_nominal_evaluation_removes_all_dr_without_relying_on_task_name():
     assert not cfg.observations.policy.enable_corruption
     configure(cfg)  # Already nominal: no further registry lookup or mutation.
     configure(SimpleNamespace(actions=SimpleNamespace(wbc_force=SimpleNamespace())))  # Legacy.
-    assert lookups == [('Tracking-WBC-FORCE2-T1-v0', 'env_cfg_entry_point')]
+    assert lookups == [('Tracking-WBC-FORCE-T1-Eval-v0', 'env_cfg_entry_point')]
 
 
 @pytest.mark.parametrize('has_momentum', [False, True])

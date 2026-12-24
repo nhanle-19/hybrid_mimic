@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restored December 9 FORCE recipe on the frozen broad147 selection.
+# December 9 FORCE base recipe with stronger cap-change cost on broad147.
 # Activate hybridmimic first. --dry-run prints the launch; trailing args override defaults.
 set -euo pipefail
 FORCE_DRY_RUN=false
@@ -21,13 +21,12 @@ FORCE_COMMAND=(
   --num_envs 4096 --max_iterations 10000
   --device cuda:0 --headless
   --logger wandb --log_project_name hybrid_mimic
-  --run_name force_broad147_dec9_recipe
+  --run_name force_broad147_capchange015
   agent.resume=false
   agent.num_steps_per_env=24
   agent.force_mean_regularization.coefficient=0.0
   env.force_reward_rate=2.5
-  env.force_sampling.enabled=true
-  env.force_sampling.length_weighted_after_iterations=5000
+  env.force_sampling.enabled=false
   env.terminations.anchor_pos.params.threshold=0.25
   env.actions.wbc_force.controller.foot_point_swing_weight=0.0
   env.actions.wbc_force.controller.foot_point_support_weight=0.0
@@ -43,7 +42,7 @@ FORCE_COMMAND=(
   env.rewards.failure_termination.weight=-0.05
   env.rewards.swing_force.weight=-0.1
   env.rewards.swing_contact_force.weight=-0.5
-  env.rewards.action_change.weight=-0.1
+  env.rewards.action_change.weight=-0.15
   env.rewards.foot_cap_consistency.weight=-0.02
   env.rewards.false_zero.weight=-0.1
   env.rewards.support_deficit.weight=-0.4

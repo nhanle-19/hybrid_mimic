@@ -94,6 +94,10 @@ class WBCCornerForcePDGPUQP(WBCCornerForceGPUQP):
         super().__init__(cfg, *args, **kwargs)
         self.learned_gains = cfg.learned_posture_gains
         self.action_dim = 10 if self.learned_gains else 8
+        self.action_mapping = getattr(cfg, 'action_mapping', 'sigmoid')
+        self.action_transform = force_action_transform(self.action_mapping)
+        if self.action_mapping == 'beta' and self.learned_gains:
+            raise ValueError('Beta FORCE requires fixed posture gains')
         if self.learned_gains:
             if (not math.isfinite(cfg.posture_gain_relative_range)
                     or not 0 < cfg.posture_gain_relative_range < 1):
@@ -110,9 +114,15 @@ class WBCCornerForcePDGPUQP(WBCCornerForceGPUQP):
                     relative_range=cfg.posture_gain_relative_range))
 
     def decode_policy(self, actions):
-        if actions.ndim != 2 or actions.shape[1] != self.action_dim or not bool(torch.isfinite(actions).all()):
-            raise ValueError(f'FORCE2 expects {self.action_dim} finite policy actions per environment')
-        return super().decode_policy(actions[:, :8])
+        valid = torch.isfinite(actions)
+        if self.action_mapping == 'beta':
+            valid = valid & (actions >= 0.) & (actions <= 1.)
+        if actions.ndim != 2 or actions.shape[1] != self.action_dim or not bool(valid.all()):
+            bounds = ' in [0,1]' if self.action_mapping == 'beta' else ''
+            raise ValueError(f'FORCE expects {self.action_dim} finite policy actions{bounds} per environment')
+        # All actions were validated above; avoid a second GPU-to-CPU finite
+        # check when decoding the force-cap subset.
+        return decode_force_values(actions[:, :8], self.action_mapping).reshape(-1, 2, 4), None
 
     def posture_gains(self, actions):
         if not self.learned_gains:

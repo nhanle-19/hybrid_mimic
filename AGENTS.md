@@ -2,22 +2,16 @@
 
 ## Evaluation preferences
 
-- The user's "16-motion evaluation" now means the fixed failure-focused suite
-  `retargeted_motion/evaluation_hard16` (`force_hard16_v1`), replacing the old
-  mixed easy/hard selection. Pass this directory explicitly with `--motions`
-  to `scripts/eval_force_motion_suite.py`.
-- This suite contains 14 problematic trained clips (6 did not complete and
-  8 completed with severe horizontal drift) plus 2 held-out failures:
-  quick advance and crouch-to-ready. The exact motion hashes and selection
-  evidence are in its `manifest.json`; the November 27 momentum checkpoint's
-  results are in `baseline_results.json`.
+- Evaluate training performance using the actual repaired motion NPZs used by
+  the selected run. Verify the motion directory against its saved configuration
+  and the files against their manifest; pass the selected directory explicitly
+  with `--motions` to `scripts/eval_force_motion_suite.py`.
 - Evaluate only the new/latest model unless the user explicitly requests
   additional models. Reuse verified existing baseline results for comparisons.
-- Keep this suite fixed across checkpoint comparisons, including motions that
-  later improve. Change membership only on explicit request and version the
-  suite. Report completion and tracking quality separately, and distinguish
-  the 14 trained clips from the 2 held-out clips. This selected set does not
-  estimate success over all training or unseen motions.
+- Report completion and tracking quality separately, and distinguish trained
+  motions from held-out motions. Selected difficult clips do not estimate
+  success over all training or unseen motions. State when reference files or
+  evaluation selections differ between comparisons.
 - For broader trained-motion reviews, prioritize plausible failures and reuse
   existing results; do not default to exhaustive runs of simple motions.
   Report results directly in chat unless the user requests another destination.

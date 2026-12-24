@@ -227,22 +227,24 @@ class WBCACCGPUAction(WBCACCAction):
             # including bounded fallback, in simulator joint order.
             smoothing = dict(previous_torque=self._torques[:, self.pin_to_sim].double(),
                              torque_history_valid=self._torque_history_valid.clone())
+        diagnostics = self.cfg.record_diagnostics or getattr(self.cfg, 'log_step_diagnostics', True)
         result = self.solver.solve(state, ref, self._raw.double(), masks, self.limits,
-                                    self.external if self.has_external else None, **smoothing)
+                                    self.external if self.has_external else None,
+                                    compute_diagnostics=diagnostics, **smoothing)
         requested = result['desired_rate'][:, 2]-state['mass']*state['gravity'][2]
         if self.has_external:
             requested = requested-self.external[..., 2].sum(-1)
         self.requested_support_force.copy_(requested.clamp_min(0.).detach())
         failed = result['failed']
         self.qp_failed |= failed
-        self.failure_count += failed.long()
         fallback = (-self.cfg.controller.fallback_joint_damping*state['v'][:, 6:]).clamp(-self.limits, self.limits)
         # Actuator PD, friction and armature are zero in configure_wbc_acc: these
         # are the complete applied torque commands, bounded including fallback.
         torque = torch.where(self.qp_failed[:, None], fallback, result['torque'])
         self._torques[:, self.pin_to_sim] = torque.to(self._torques.dtype)
         self._torque_history_valid[:] = True
-        if self.cfg.record_diagnostics or getattr(self.cfg, 'log_step_diagnostics', True):
+        if diagnostics:
+            self.failure_count += failed.long()
             tracking_error = (state['q'][:, 7:]-ref['q'][:, 7:]).square().mean(-1).sqrt()
             saturation = (torque.abs() >= .99*self.limits).double().mean(-1)
             logs = self._env.extras.setdefault('log', {})

@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 def add_reference_args(parser: argparse.ArgumentParser):
     parser.add_argument(
         '--reference_mode', choices=('points', 'full'), default=None,
-        help='FORCE/FORCE2 lookahead: points (default) uses COM-relative sole corners; '
+        help='FORCE lookahead: points (default) uses COM-relative sole corners; '
              'full uses joint positions/velocities and root pose/velocities at every reference offset. '
              'Changing modes requires a fresh policy; momentum inputs stay enabled.',
     )

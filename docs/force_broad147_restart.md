@@ -9,14 +9,19 @@ this is a useful baseline to restore, not evidence that imitation was solved.
 ## Controller and training recipe
 
 `configs/force_dec9_restart_v1.json` records the saved baseline config hashes and
-the launch overrides. The QP retains joint-posture, momentum/relative-COM and
+original launch overrides. The current launch differs by increasing the
+cap-change penalty from -0.10 to -0.15. The QP retains joint-posture, momentum/relative-COM and
 pelvis-orientation tracking. Extra Cartesian sole-point weights are zero;
 release-Z has been removed. Posture gains are fixed at 225/30, relative COM gain
 is 40, pelvis weight is 5, and torque smoothing is zero.
 
-The running reward rate and weights match the December 9 recipe. The optional
-clearance reward is zero. Clip draws are uniform for the first 5,000 PPO
-updates, then proportional to clip length from completed update 5,000 onward.
+The running reward rate and other weights match the December 9 recipe. The
+cap-change increase makes the same squared cap jumps 50% more costly while
+preserving the full-swing unloading preference against cap-change and corner
+consistency costs. Improved learned smoothness still needs training validation.
+The optional clearance reward is zero. Clip draws remain uniform throughout
+training (`env.force_sampling.enabled=false`), including after update 5,000
+and when continuing from a checkpoint.
 The existing adaptive phase sampler and 20% frame-zero starts are retained.
 Policy-mean regularization is zero and
 the reference-relative torso-height guard is 25 cm. Existing domain
@@ -24,7 +29,7 @@ randomization, observation layout, PPO architecture and diagnostics are retained
 The remaining ordinary XYZ objective is available through explicit nonzero
 weights for a future controlled experiment.
 
-The larger dataset, COM preparation, sampling switch after 5,000 updates and
+The stronger cap-change cost, larger dataset, COM preparation, uniform clip sampling and
 10,000-update budget are intentional changes. Runtime sampling is set by the
 launcher/environment; the uploaded motion files and their preparation manifests
 remain usable without rebuilding or retransferring the dataset. This restart is not a controlled ablation of those changes or a
@@ -97,16 +102,17 @@ The launcher explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected train
 directory, `cuda:0`, 4,096 environments, seed 42, W&B project `hybrid_mimic` and
 10,000 updates (983,040,000 transitions at 24 steps/update). It configures writable
 XDG/Warp caches. Trailing CLI/Hydra arguments can change the budget. The default
-is a server run; the dataset build does not start training. `train_force_showcase30.sh`
-also restores the old recipe for an explicitly requested small-set comparison.
+is a server run; the dataset build does not start training. Its run name is
+`force_broad147_capchange015`. `train_force_showcase30.sh` uses the same default
+cap-change weight for an explicitly requested small-set comparison. The
+historical lift-ablation launcher explicitly retains -0.10.
 
 After this first run, inspect per-motion training completion and tracking before
-selecting deterministic failure reviews. Evaluate the frozen hard16 explicitly
-with `--motions retargeted_motion/evaluation_hard16`; keep its 14 historically
-trained-source clips separate from its 2 held-out sources. The broad dataset
-contains variants/excerpts of some of those sources rather than their exact
-payloads; `summary.json` records the relationship after COM correction. Never
-change hard16 membership to hide failures.
+selecting deterministic reviews. Use the actual repaired training NPZs from
+`retargeted_motion/force_broad147_v1/train`, verifying their hashes against the
+training manifest. Reuse verified evaluation results and report completion and
+tracking separately. Comparisons with historical runs must identify changed
+references or clip durations; selected reviews do not estimate overall success.
 
 Evaluate `retargeted_motion/force_broad147_v1/eval_panel` separately for the
 initial generalization check. It covers all 11 families available in the held-out

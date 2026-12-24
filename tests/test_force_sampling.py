@@ -50,11 +50,23 @@ def motion_class(motion):
             self.cfg, self._env, self.motion, self.device = cfg, env, motion, 'cpu'
             self.kernel = torch.ones(1)
             self.time_steps = torch.zeros(env.num_envs, dtype=torch.long)
+            self.bin_count = int(motion.time_step_total*env.step_dt)+1
+            self.bin_failed_count = torch.zeros(self.bin_count)
+            self._current_bin_failed = torch.zeros(self.bin_count)
             self.metrics = {k: torch.zeros(env.num_envs) for k in
                             ('sampling_entropy', 'sampling_top1_prob', 'sampling_top1_bin')}
 
         def _update_command(self):
             self.time_steps += 1
+
+        def _update_metrics(self):
+            self.tracking_metrics_updated = True
+
+        def _update_relative_reference(self):
+            self.relative_reference_updated = True
+
+    from test_wbc_force_learning import sampling_method
+    Parent._adaptive_sampling = sampling_method()
 
     namespace = dict(WBCACCTrainingMotion=Parent, torch=torch, math=math, os=os,
                      ForceSamplingCfg=Config, clip_sampling_probabilities=probabilities)
@@ -128,7 +140,58 @@ def test_compact_diagnostics_preserve_sampling_and_rng_exactly(tmp_path):
         command.rng_after = torch.random.get_rng_state()
     torch.testing.assert_close(compact.time_steps, original.time_steps, atol=0, rtol=0)
     assert torch.equal(compact.rng_after, original.rng_after)
-    compact._update_metrics()  # Parent fixture has no implementation: this must be a no-op.
+    compact._update_metrics()
+    assert not hasattr(compact, 'tracking_metrics_updated')
+
+
+@pytest.mark.parametrize('clip_count', [1, 3])
+@pytest.mark.parametrize('iteration', [0, 6000])
+def test_force_discarded_metrics_do_not_change_sampling_or_failure_history(tmp_path, clip_count, iteration):
+    from test_motion_library import write_clip, library
+    for i in range(clip_count):
+        write_clip(tmp_path/f'{i}.npz', 100*(i+1))
+    motion = library.MotionLibrary(tmp_path)
+    cfg = NS(start_from_beginning_probability=.2, adaptive_uniform_ratio=.1, adaptive_kernel_size=1)
+    env = NS(num_envs=2048, step_dt=.02, cfg=NS(force_sampling=Config(),
+        actions=NS(wbc_force=NS(record_diagnostics=False, log_step_diagnostics=True))),
+        termination_manager=NS(terminated=torch.arange(2048)%3 == 0))
+    cls = motion_class(motion)
+    original = cls(cfg, env)
+    env.cfg.actions.wbc_force.log_step_diagnostics = False
+    optimized = cls(cfg, env)
+    for command in (original, optimized):
+        command.set_sampling_iteration(iteration)
+        command.bin_failed_count[-1] = 100.
+        command.time_steps[:] = torch.arange(2048)%motion.time_step_total
+        torch.manual_seed(19)
+        for _ in range(3):
+            command._adaptive_sampling(torch.arange(0, 2048, 2))
+        command.rng_after = torch.random.get_rng_state()
+    torch.testing.assert_close(optimized.time_steps, original.time_steps, atol=0, rtol=0)
+    torch.testing.assert_close(optimized._current_bin_failed, original._current_bin_failed, atol=0, rtol=0)
+    assert torch.equal(optimized.rng_after, original.rng_after)
+    assert optimized.metrics == {}
+    assert original.metrics
+    optimized._update_metrics()
+    optimized._update_relative_reference()
+    assert not hasattr(optimized, 'tracking_metrics_updated')
+    assert not hasattr(optimized, 'relative_reference_updated')
+    optimized.cfg.debug_vis = True
+    optimized._update_relative_reference()
+    assert optimized.relative_reference_updated
+
+
+def test_explicit_recording_restores_legacy_motion_diagnostics(tmp_path):
+    from test_motion_library import write_clip, library
+    write_clip(tmp_path/'a.npz', 100)
+    motion = library.MotionLibrary(tmp_path)
+    cfg = NS(start_from_beginning_probability=.2, adaptive_uniform_ratio=.1, adaptive_kernel_size=1)
+    env = NS(num_envs=2, step_dt=.02, cfg=NS(force_sampling=Config(),
+        actions=NS(wbc_force=NS(record_diagnostics=True, log_step_diagnostics=False))))
+    command = motion_class(motion)(cfg, env)
+    command._update_metrics()
+    command._update_relative_reference()
+    assert command.metrics and command.tracking_metrics_updated and command.relative_reference_updated
 
 
 def runner_fixture():

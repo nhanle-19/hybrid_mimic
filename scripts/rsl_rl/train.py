@@ -350,6 +350,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     runner = OnPolicyRunner(
         env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device, registry_name=registry_name
     )
+    from whole_body_tracking.utils.force_training_runtime import disable_unused_force_episode_logs
+    if disable_unused_force_episode_logs(env.unwrapped):
+        print('[FORCE] Skipping discarded legacy episode telemetry; rollout metrics remain enabled.', flush=True)
     # The runner broadcasts rank 0's directory after NCCL initialization.
     log_dir = runner.log_dir
     if args_cli.profile_env_steps:

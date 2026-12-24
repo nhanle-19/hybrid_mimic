@@ -157,7 +157,7 @@ class WBCACCGPUQP:
         return tasks, self.additional_force_tasks(state, reference, gmap), diagnostics
 
     def solve(self, state, reference, actions, masks, limits, external=None, *, contact_geometry=None,
-              previous_torque=None, torque_history_valid=None):
+              previous_torque=None, torque_history_valid=None, compute_diagnostics=True):
         """Solve with optional previous total commands in model joint order.
 
         History belongs to the caller: omit it on the first update, or mask
@@ -197,9 +197,9 @@ class WBCACCGPUQP:
         gains = self.posture_gains(actions)
         rate, tasks = reference_tasks(state, reference, actions, self.cfg, point_masks.any(-1), gains)
         result = self._solve_fixed(state, rate, tasks, limits, external, weights, activation, point_masks,
-                                   reference, actions, contact_geometry, previous_torque, torque_history_valid)
-        result.update(desired_rate=rate, activation=activation, available=point_masks,
-                      normal_force_limits=self.force_capacities(state, activation))
+                                   reference, actions, contact_geometry, previous_torque, torque_history_valid,
+                                   compute_diagnostics)
+        result.update(desired_rate=rate, activation=activation, available=point_masks)
         if weights is not None:
             result['contact_weights'] = weights
         if gains is not None:
@@ -207,7 +207,7 @@ class WBCACCGPUQP:
         return result
 
     def _solve_fixed(self, s, rate, tasks, limits, external, weights, activation, point_masks, ref, actions,
-                     contact_geometry=None, previous_torque=None, torque_history_valid=None):
+                     contact_geometry=None, previous_torque=None, torque_history_valid=None, compute_diagnostics=True):
         n, nv = s['bias'].shape
         nc, np = point_masks.shape[1:]
         nr = nc*np*4
@@ -392,17 +392,20 @@ class WBCACCGPUQP:
         rho = torch.where(valid[:, None], rho, 0.)
         forces = rho.reshape(n, nc, np, 4)@rays.T
         wrenches = torch.cat((forces.sum(2), torch.cross(location-origin[:, :, None], forces, dim=-1).sum(2)), -1)
-        if contact_geometry is None:
-            contact_acceleration = torch.stack([mv(s['frames'][foot]['J'], acceleration)+s['frames'][foot]['bias'] for foot in FEET], 1)
-        else:
-            contact_acceleration = mv(jp, acceleration[:, None, None])+contact_geometry['bias']
-        return dict(torque=torque, acceleration=acceleration, rho=rho,
-                    rate=mv(s['Ag'], acceleration)+s['Ag_bias'], residual=residual,
-                    contact_acceleration=contact_acceleration,
+        result = dict(torque=torque, acceleration=acceleration, rho=rho, residual=residual,
                     failed=~valid, wrenches=wrenches, point_forces=forces,
-                    generalized_contact_force=mv(gmap, rho),
+                    normal_force_limits=capacities.reshape_as(activation),
                     solver_converged=converged, solver_optimality_residual=info['residual'],
                     solver_complementarity=info['complementarity'], **task_diagnostics)
+        if compute_diagnostics:
+            if contact_geometry is None:
+                contact_acceleration = torch.stack([mv(s['frames'][foot]['J'], acceleration)+s['frames'][foot]['bias'] for foot in FEET], 1)
+            else:
+                contact_acceleration = mv(jp, acceleration[:, None, None])+contact_geometry['bias']
+            result.update(contact_acceleration=contact_acceleration,
+                          rate=mv(s['Ag'], acceleration)+s['Ag_bias'],
+                          generalized_contact_force=mv(gmap, rho))
+        return result
 
     @staticmethod
     def _osqp(hessian, linear, inequality, bound, tolerance=1e-9):

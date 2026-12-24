@@ -184,13 +184,13 @@ def test_flat_task_enables_motion_library_command():
     assert ast.literal_eval(assignment.value) is True
 
 
-def command_update_classes():
+def command_update_classes(force_path='t1_wbc_force/motion.py'):
     """Exercise the real parent/child update chain without launching the simulator."""
     tree = ast.parse((SOURCE/'tasks/tracking/mdp/commands.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MotionCommand')
     cls.bases = []
     cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in
-                {'_advance_time_steps', '_update_command', '_resample_command', '_adaptive_sampling'}]
+                {'_advance_time_steps', '_update_command', '_update_relative_reference', '_resample_command', '_adaptive_sampling'}]
     namespace = {
         'torch': torch, 'math': math, 'Sequence': list,
         # These fixtures use identity orientations; geometry is not under test.
@@ -202,7 +202,7 @@ def command_update_classes():
     }
     exec(compile(ast.Module(body=[cls], type_ignores=[]), '<motion_update>', 'exec'), namespace)
     namespace['WBCACCTrainingMotion'] = namespace['MotionCommand']
-    for path in ('t1/motion.py', 't1_wbc_force/motion.py'):
+    for path in ('t1/motion.py', force_path):
         tree = ast.parse((SOURCE/'tasks/tracking/config'/path).read_text())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), '<motion_subclass>', 'exec'), namespace)
@@ -243,22 +243,34 @@ def test_flat_updates_reset_each_clip_at_its_own_boundary(tmp_path):
     assert cmd.time_steps.tolist() == [1, 0, 4, 0, 0]
 
 
-def test_force_frame_zero_starts_do_not_resample_again_in_parent(tmp_path):
+@pytest.mark.parametrize('force_path,skip_metrics', [
+    ('t1_wbc_force/motion.py', False),
+    ('t1_wbc_force2/motion.py', False),
+    ('t1_wbc_force2/motion.py', True),
+])
+def test_force_frame_zero_starts_do_not_resample_again_in_parent(tmp_path, force_path, skip_metrics):
     for name in ('a', 'b', 'c'):
         write_clip(tmp_path/f'{name}.npz', 3)
     motion = library.MotionLibrary(tmp_path)
-    classes = command_update_classes()
+    classes = command_update_classes(force_path)
     cmd = update_fixture(classes['WBCForceTrainingMotion'], motion, [0, 3, 6, 4])
+    assert classes['WBCForceTrainingMotion']._resample_command is classes['MotionCommand']._resample_command
+    cmd._skip_legacy_metrics = skip_metrics
+    cmd.bin_failed_count.fill_(2.)
+    cmd._current_bin_failed.fill_(3.)
     cmd._env = NS(episode_length_buf=torch.tensor([0, 0, 0, 5]))
     resets = []
     cmd._resample_command = lambda ids: resets.extend(ids.tolist())
     cmd._update_command()
     assert resets == []
     assert cmd.time_steps.tolist() == [0, 3, 6, 5]
+    torch.testing.assert_close(cmd.bin_failed_count, torch.tensor([2.001]))
+    assert not cmd._current_bin_failed.any()
     cmd._env.episode_length_buf += 1
     cmd._update_command()
     assert resets == []
     assert cmd.time_steps.tolist() == [1, 4, 7, 5]
+    torch.testing.assert_close(cmd.bin_failed_count, torch.tensor([2.001*.999]))
 
 
 def test_flat_single_clip_uses_baseline_sampling_reset_and_advance(tmp_path):

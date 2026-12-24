@@ -134,9 +134,12 @@ def test_disabling_noise_restores_exact_state_and_zero_noise_is_identity(noisy_a
     assert term._controller_state() is clean
 
 
-def test_support_request_uses_executed_qp_target_and_survives_without_diagnostics(noisy_action):
+@pytest.mark.parametrize('step_logs', [False, True])
+def test_support_request_uses_executed_qp_target_and_survives_without_diagnostics(noisy_action, step_logs):
     term, _ = noisy_action
     term.cfg.record_diagnostics = False
+    term.cfg.log_step_diagnostics = step_logs
+    term.failure_count.fill_(7)
     # A known upward external force reduces required ground support.
     term.has_external = True
     term.external[0, 0, 2] = 20.
@@ -156,6 +159,11 @@ def test_support_request_uses_executed_qp_target_and_survives_without_diagnostic
                 -torch.tensor([20., -10., 0.])).clamp_min(0.)
     torch.testing.assert_close(term.requested_support_force, expected)
     assert term.last_prediction is None
+    assert ('contact_acceleration' in result) == step_logs
+    expected_count = torch.full_like(term.failure_count, 7)
+    if step_logs:
+        expected_count += result['failed'].long()
+    torch.testing.assert_close(term.failure_count, expected_count)
     # The request belongs to the executed interval, not a fresh post-step
     # estimate or the smaller achieved momentum rate.
     term._asset.data.joint_pos += .2

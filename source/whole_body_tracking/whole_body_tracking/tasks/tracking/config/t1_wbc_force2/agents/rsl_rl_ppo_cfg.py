@@ -13,20 +13,9 @@ rsl_rl.modules.FixedStdActorCritic = FixedStdActorCritic
 
 
 @configclass
-class T1WBCForcePPORunnerCfg(T1WBCACCPPORunnerCfg):
-    experiment_name = 't1_wbc_force2'
+class ForcePPORunnerCfg(T1WBCACCPPORunnerCfg):
+    """Gaussian FORCE v0, separated from the Beta FORCE v1 experiment."""
+    experiment_name = 'force'
     policy = T1WBCACCPPORunnerCfg().policy.replace(
         class_name='rsl_rl.modules.FixedStdActorCritic', init_noise_std=1.0, noise_std_type='scalar')
-
-
-@configclass
-class T1WBCForceDRPPORunnerCfg(T1WBCForcePPORunnerCfg):
-    experiment_name = 't1_wbc_force2_dr'
-
-
-@configclass
-class ForcePPORunnerCfg(T1WBCForceDRPPORunnerCfg):
-    """Canonical FORCE runs, separated from archived FORCE checkpoints."""
-
-    experiment_name = 'force'
     force_mean_regularization: ForceMeanRegularizationCfg = ForceMeanRegularizationCfg(coefficient=0.)

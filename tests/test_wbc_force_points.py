@@ -8,6 +8,25 @@ from wbc_acc_gpu_control import select_state, FEET
 from wbc_force_gpu_control import WBCCornerForceGPUQP, encode_force_capacities
 
 
+@pytest.mark.parametrize('max_iterations,smoothing', [(100, 0.), (1, 0.), (100, .01)])
+def test_optional_qp_diagnostics_preserve_physical_results_and_failure_checks(cfg, max_iterations, smoothing):
+    cfg.point_force_max_body_weights = 1.
+    cfg.torque_smoothing_weight = smoothing
+    state = standing_state(WBCACCTorchModel(), 3)
+    actions = encode_force_capacities(torch.tensor([[1.]*8, [0.]*4+[1.]*4, [0.]*8]), 8)
+    masks = torch.ones((3, 2, 4), dtype=torch.bool)
+    limits = torch.full((3, 23), 60., dtype=torch.float64)
+    solver = WBCCornerForceGPUQP(cfg, max_iterations=max_iterations)
+    history = dict(previous_torque=torch.ones_like(limits),
+                   torque_history_valid=torch.tensor([True, False, True]))
+    full = solver.solve(state, state, actions, masks, limits, **history)
+    lean = solver.solve(state, state, actions, masks, limits, compute_diagnostics=False, **history)
+    assert full.keys()-lean.keys() == {'rate', 'contact_acceleration', 'generalized_contact_force'}
+    for name, value in lean.items():
+        torch.testing.assert_close(value, full[name], atol=0, rtol=0)
+    assert lean['failed'].any() if max_iterations == 1 else not lean['failed'].any()
+
+
 @pytest.mark.parametrize('device', DEVICES)
 def test_all_corner_cap_patterns_and_independent_force_bounds(cfg, device):
     cfg.point_force_max_body_weights = 1.

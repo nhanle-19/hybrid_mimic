@@ -322,7 +322,7 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, s
     applied = []
     term._asset = SimpleNamespace(set_joint_effort_target=lambda x: applied.append(x.clone()))
     term.apply_actions()
-    assert term.failure_count.item() == 1
+    assert term.failure_count.item() == int(step_diagnostics)
     if step_diagnostics:
         assert term._env.extras['log']['WBCACC/solver_failure_fraction'] == 1
     else:
@@ -338,7 +338,7 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, s
         term.apply_actions()
         torch.testing.assert_close(applied[-1], applied[0])
     assert term._clock == 10
-    assert term.failure_count.item() == 1
+    assert term.failure_count.item() == int(step_diagnostics)
     term._states = original_states
     # A successful later substep must not erase an earlier failure or resume
     # QP torques before the termination manager can reset the environment.
@@ -361,7 +361,7 @@ def test_action_applies_bounded_fallback_and_logs_failure(action_modules, cfg, s
     term.apply_actions()
     assert len(calls) == 1
     assert term.qp_failed.item()
-    assert term.failure_count.item() == 1
+    assert term.failure_count.item() == int(step_diagnostics)
     torch.testing.assert_close(applied[-1], applied[0])
     # Reset discards the old command and permits a fresh successful solve.
     term.external = torch.zeros((1, 24, 6))

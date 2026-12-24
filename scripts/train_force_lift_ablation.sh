@@ -49,6 +49,7 @@ FORCE_LIFT_COMMAND=(
   agent.save_interval=100
   agent.force_mean_regularization.coefficient=0.0
   env.force_reward_rate=2.5
+  env.rewards.action_change.weight=-0.1
   env.force_sampling.enabled=false
   env.actions.wbc_force.controller.torque_smoothing_weight=0.0
   env.terminations.anchor_pos.params.threshold=0.25

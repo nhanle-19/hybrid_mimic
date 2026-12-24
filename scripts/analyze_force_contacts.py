@@ -25,12 +25,16 @@ def plot_corner_policy(directory, data, meta):
     transform = json.loads(str(data['policy_action_transform_json']))
     transform = transform.get('force_caps', transform)
     epsilon = transform['epsilon']
-    boundary = np.log((1.-epsilon)/epsilon)
+    beta = transform['type'] == 'beta_lower_dead_zone'
+    zero_boundary = epsilon if beta else np.log(epsilon/(1.-epsilon))
     denominator = transform.get('denominator', 1.-2.*epsilon)
     full_probability = epsilon+denominator
-    full_boundary = np.log(full_probability/(1.-full_probability)) if full_probability < 1. else None
+    full_boundary = (full_probability if beta else
+                     np.log(full_probability/(1.-full_probability)) if full_probability < 1. else None)
     fig, axes = plt.subplots(3, 2, figsize=(14, 10), sharex=True)
     raw_label = 'Raw manual action' if meta.get('policy_source') == 'manual_labels' else 'Raw NN output'
+    if beta:
+        raw_label = 'Bounded Beta action' if meta.get('policy_source') == 'manual_labels' else 'Beta mean'
     for foot, side in enumerate(('Left', 'Right')):
         for row, (values, label) in enumerate(((raw, raw_label), (caps, 'Decoded cap fraction'),
                                                (forces, 'QP predicted corner Fz (N)'))):
@@ -46,7 +50,7 @@ def plot_corner_policy(directory, data, meta):
             if not meta['completed']:
                 ax.axvspan(n*meta['policy_dt_s'], meta['expected_frames']*meta['policy_dt_s'], color='gray', alpha=.2)
         axes[0, foot].set_title(side+' foot')
-        for value in ([-boundary, full_boundary] if full_boundary is not None else [-boundary]):
+        for value in ([zero_boundary, full_boundary] if full_boundary is not None else [zero_boundary]):
             axes[0, foot].axhline(value, color='gray', linestyle=':', linewidth=1)
         axes[1, foot].set_ylim(-.03, 1.03)
         axes[2, foot].set_xlabel('Reference time (s)')
@@ -54,7 +58,7 @@ def plot_corner_policy(directory, data, meta):
     full_label = (f'raw ≥ {full_boundary:.3f} maps to cap 1' if full_boundary is not None
                   else 'cap 1 is approached asymptotically')
     fig.suptitle(f'{directory.name}: each sole corner, before and after action decoding\n'
-        f'Raw ≤ −{boundary:.3f} maps to cap 0; {full_label}. '
+        f'Action ≤ {zero_boundary:.3f} maps to cap 0; {full_label}. '
         f'One full corner cap = {maximum.min():.2f}–{maximum.max():.2f} N.', fontsize=11)
     fig.text(.5, .01, 'Coincident corner curves overlap. Caps are upper bounds, not forces. '
         'QP corner forces are predictions; measured forces in the contact plot are whole-foot totals.', ha='center', fontsize=9)

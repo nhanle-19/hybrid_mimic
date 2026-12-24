@@ -182,6 +182,14 @@ def attach_onnx_metadata(env: ManagerBasedRLEnv, run_path: str, path: str, filen
             "actor_actual_state_history_reset": "repeat_first_state_of_new_episode",
             "actor_state_sample_dt": float(env.step_dt),
         })
+        if getattr(controller, 'action_mapping', 'sigmoid') == 'beta':
+            metadata.update({
+                'action_transform': 'normal_force_limit=contact_force_max*clip((u-epsilon)/(1-epsilon),0,1)',
+                'policy_distribution': 'Beta',
+                'policy_inference': 'Beta_mean_alpha/(alpha+beta)',
+                'policy_output_range': [0., 1.],
+                'policy_action_transform_json': json.dumps(force_action.solver.action_transform),
+            })
         if getattr(controller, 'learned_posture_gains', False):
             metadata.update({
                 'action_type': 'wbc_force_corner_force_limit_and_posture_gain_policy',

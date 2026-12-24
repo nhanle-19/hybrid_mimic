@@ -320,9 +320,10 @@ def main(env_cfg, agent_cfg):
                 values = args.manual_authority or [args.manual_support[0]]*3+[args.manual_support[1]]*3
                 actions[:] = encode_authorities(actions.new_tensor(values).reshape(1, 2, 3))
             elif force_only:
-                from whole_body_tracking.utils.wbc_force_gpu_control import encode_force_capacities
+                from whole_body_tracking.utils.wbc_contact_mapping import encode_force_values
                 fractions = args.manual_point_caps or [args.manual_support[0]]*4+[args.manual_support[1]]*4
-                actions[:, :8] = encode_force_capacities(actions.new_tensor([fractions]), contact_count=8)
+                actions[:, :8] = encode_force_values(actions.new_tensor([fractions]),
+                                                     getattr(controller, 'action_mapping', 'sigmoid'))
             else:
                 actions[:, 0], actions[:, 7] = args.manual_support
                 probability = (args.manual_weight-controller.contact_weight_min)/(controller.contact_weight_max-controller.contact_weight_min)

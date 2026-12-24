@@ -5,6 +5,7 @@ from ..t1_wbc_acc.controller_cfg import T1WBCACCControllerCfg
 
 @configclass
 class T1WBCForceControllerCfg(T1WBCACCControllerCfg):
+    action_mapping: str = 'sigmoid'
     # Global COM position is unavailable at deployment. Anchor COM feedback to
     # the foot with lower reference linear speed, using the same foot on both
     # sides. Pelvis orientation/angular velocity can come from the IMU.

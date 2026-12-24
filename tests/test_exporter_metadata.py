@@ -29,13 +29,14 @@ def exporter(monkeypatch):
 
 
 @pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd",
-                                   "wbc_force2_full", "wbc_force2_v1", "wbc_force2_v1_full", "wbc_authority"])
+                                   "wbc_force_beta", "wbc_force2_full", "wbc_force2_v1", "wbc_force2_v1_full", "wbc_authority"])
 @pytest.mark.parametrize("nominal", [False, True])
 def test_metadata_export(exporter, tmp_path, hybrid, nominal):
+    beta = hybrid == 'wbc_force_beta'
     learned_gains = hybrid == 'wbc_force2_pd'
     full_reference = hybrid in ('wbc_force2_full', 'wbc_force2_v1_full')
     height_difference = hybrid in ('wbc_force2_v1', 'wbc_force2_v1_full')
-    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd', 'wbc_force2_full') or height_difference
+    force2 = hybrid in ('wbc_force2', 'wbc_force2_pd', 'wbc_force2_full') or height_difference or beta
     if force2:
         hybrid = 'wbc_force'
     joints = [f"joint_{i}" for i in range(23)]
@@ -62,6 +63,10 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
             terms[hybrid].normal_force_max = torch.full((8,), 310.)
             terms[hybrid].cfg.controller.point_force_max_body_weights = 1.
             terms[hybrid].solver = NS(contact_points=sole_vertices)
+            if beta:
+                from wbc_contact_mapping import force_action_transform
+                terms[hybrid].cfg.controller.action_mapping = 'beta'
+                terms[hybrid].solver.action_transform = force_action_transform('beta')
             if learned_gains:
                 from wbc_force_gpu_control import WBCCornerForcePDGPUQP
                 controller = terms[hybrid].cfg.controller
@@ -138,8 +143,14 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
             [f'{side}_corner_{corner}' for side in ('left', 'right') for corner in range(4)]
             + (['posture_kp', 'posture_kd'] if learned_gains else []))
         assert metadata["action_transform"] == (
-            "normal_force_limit=contact_force_max*clip((sigmoid(u)-epsilon)/(1-epsilon),0,1)"
+            ("normal_force_limit=contact_force_max*clip((u-epsilon)/(1-epsilon),0,1)" if beta else
+             "normal_force_limit=contact_force_max*clip((sigmoid(u)-epsilon)/(1-epsilon),0,1)")
             + (';posture_gain=default*(1+relative_range*tanh(u))' if learned_gains else ''))
+        if beta:
+            import json
+            assert metadata['policy_distribution'] == 'Beta'
+            assert metadata['policy_inference'] == 'Beta_mean_alpha/(alpha+beta)'
+            assert json.loads(metadata['policy_action_transform_json'])['type'] == 'beta_lower_dead_zone'
         if learned_gains:
             import json
             assert [float(v) for v in metadata['posture_gain_defaults'].split(',')] == [1600., 40.]
