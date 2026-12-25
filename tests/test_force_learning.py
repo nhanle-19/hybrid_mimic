@@ -20,6 +20,7 @@ from force_learning_test_utils.force_learning_core import (HybridCapPolicy, Repl
 from force_learning_test_utils.force_mpo import HybridMPO
 from force_learning_test_utils.force_search import SearchDistillation, SequenceCEM
 from force_learning_test_utils.force_learning_runner import ForceLearningRunner, observation_pair
+from force_learning_test_utils import force_learning_core as core
 
 torch.set_num_threads(1)
 
@@ -77,6 +78,57 @@ def test_n_step_does_not_bootstrap_into_reset_and_keeps_terminal_cost():
     torch.testing.assert_close(result['reward'], torch.tensor([-4., 1.75]))
     torch.testing.assert_close(result['discount'], torch.tensor([0., .125]))
     assert (result['obs'] == 0).all() and (result['next_obs'] == 3).all()
+
+
+@pytest.mark.parametrize('owned', [False, True])
+def test_replay_keeps_snapshots_when_simulator_reuses_buffers(owned):
+    cfg = config()
+    alg = HybridMPO(12, 12, cfg['policy'], cfg['algorithm'], 'cpu')
+    obs, reward = torch.zeros(2, 12), torch.zeros(2)
+    for step in range(3):
+        previous = obs.clone()
+        obs.fill_(step+1)
+        reward.fill_(step+1)
+        alg.observe(state_is_owned=owned, obs=previous, critic_obs=previous.clone(), caps=torch.full((2, 8), .4),
+                    reward=reward, done=torch.tensor([step == 1, False]), next_obs=obs, next_critic_obs=obs)
+    obs.fill_(99)
+    reward.fill_(99)
+    assert (alg.replay.data['obs'][:2] == 0).all()
+    assert (alg.replay.data['next_obs'][:2] == 3).all()
+    torch.testing.assert_close(alg.replay.data['reward'][:2], torch.tensor([1+2*.99, 1+2*.99+3*.99**2]))
+    torch.testing.assert_close(alg.replay.data['discount'][:2], torch.tensor([0., .99**3]))
+    assert all('next_obs' not in item for item in alg.returns.pending)
+
+
+def test_running_normalization_empty_updates_and_pooled_statistics():
+    norm = core.RunningNorm(3)
+    norm.update(torch.empty(0, 3))
+    torch.testing.assert_close(norm.var, torch.ones(3))
+    values = torch.randn(50, 3)
+    norm.update(values[:10])
+    norm.update(torch.empty(0, 3))
+    norm.update(values[10:])
+    torch.testing.assert_close(norm.mean, values.mean(0))
+    torch.testing.assert_close(norm.var, values.var(0, unbiased=False))
+    assert norm.count == 50
+
+
+def test_gradient_buckets_preserve_averages_and_missing_gradients(monkeypatch):
+    monkeypatch.setattr(core, 'distributed', lambda: True)
+    monkeypatch.setattr(torch.distributed, 'get_world_size', lambda: 2)
+    calls = []
+    def reduce(values):
+        calls.append(values.numel())
+        values.add_(4.)
+    monkeypatch.setattr(torch.distributed, 'all_reduce', reduce)
+    parameters = [torch.nn.Parameter(torch.zeros(2)), torch.nn.Parameter(torch.zeros(3)),
+                  torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))]
+    parameters[0].grad, parameters[1].grad = torch.ones(2), torch.full((3,), 2.)
+    core.average_gradients(iter(parameters))
+    assert calls == [5, 1]
+    torch.testing.assert_close(parameters[0].grad, torch.full((2,), 2.5))
+    torch.testing.assert_close(parameters[1].grad, torch.full((3,), 3.))
+    torch.testing.assert_close(parameters[2].grad, torch.full((1,), 2., dtype=torch.float64))
 
 
 def test_replay_wraparound_and_roundtrip():
@@ -244,12 +296,19 @@ class ToyEnvironment:
 
 
 @pytest.mark.parametrize('method', ['hybrid_mpo', 'search_distill'])
-def test_runner_training_resume_and_task_rejection(tmp_path, method):
+def test_runner_training_resume_and_task_rejection(tmp_path, method, monkeypatch):
     torch.manual_seed(11)
     cfg = config(method)
+    cfg['save_interval'] = 1
     env = ToyEnvironment()
     runner = ForceLearningRunner(env, cfg, str(tmp_path))
+    saved, original_save = [], runner.save
+    def save(path, **kwargs):
+        saved.append(Path(path).name)
+        return original_save(path, **kwargs)
+    monkeypatch.setattr(runner, 'save', save)
     runner.learn(2)
+    assert saved == ['model_1.pt', 'model_2.pt']
     path = tmp_path/'model_2.pt'
     assert path.exists() and runner.alg.replay.size > 0
     obs, _ = observation_pair(env.get_observations())

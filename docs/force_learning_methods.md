@@ -114,6 +114,18 @@ Resume with the saved policy and algorithm settings. Native checkpoints reject
 mismatched learners or observation dimensions. ONNX exports embed normalization
 and document the cap encoding and memory inputs.
 
+Both learners print the familiar iteration block with throughput, collection/search
+and learning times, method-specific losses, elapsed time, ETA, and physical FORCE
+metrics. Missing measurements display `n/a`. V2 explicitly labels candidate
+diagnostics so they cannot be mistaken for standalone student performance.
+
+The native paths avoid redundant target-actor forwards, per-loss GPU-to-CPU
+transfers and per-parameter gradient collectives. V2 preallocates candidate
+trajectories and releases them between search rounds. Headless v2 training also
+skips its unused critic observations; the saved layout and checkpoint format are
+preserved. Explicit diagnostics, recorders and GUI paths retain all observation
+groups. Periodic and final saves share a single export when they coincide.
+
 Launch commands are in the [README](../README.md#force-v1-and-v2-new-learners).
 For evaluation, first verify the selected run's saved motion directory and
 the repaired NPZ hashes against its manifest. Pass that directory or a verified

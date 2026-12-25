@@ -45,3 +45,27 @@ def disable_unused_force_episode_logs(env):
     reward.reset = MethodType(_reset_terms, reward)
     termination.reset = MethodType(_reset_terms, termination)
     return True
+
+
+def _compute_policy_observations(self, update_history=False):
+    self._obs_buffer = {'policy': self.compute_group('policy', update_history=update_history)}
+    return self._obs_buffer
+
+
+def disable_unused_search_critic(env):
+    """Search has no critic. Preserve its saved layout, but skip its runtime work.
+
+    The native runner captures checkpoint dimensions before installing this.
+    Evaluation, GUI/recorders and custom observation managers retain all groups.
+    """
+    if getattr(env.cfg, 'force_learning_method', None) != 'search_distill':
+        return False
+    action = env.cfg.actions.wbc_force
+    if action.record_diagnostics or env.sim.has_gui() or env.recorder_manager.active_terms:
+        return False
+    from isaaclab.managers import ObservationManager
+    manager = env.observation_manager
+    if type(manager) is not ObservationManager or set(manager.active_terms) != {'policy', 'critic'}:
+        return False
+    manager.compute = MethodType(_compute_policy_observations, manager)
+    return True

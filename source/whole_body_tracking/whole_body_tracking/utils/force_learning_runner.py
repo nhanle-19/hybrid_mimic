@@ -8,9 +8,10 @@ import time
 from types import SimpleNamespace
 
 import torch
-from .force_learning_core import HybridCapPolicy, caps_to_actions, pattern_bits, distributed
+from .force_learning_core import HybridCapPolicy, caps_to_actions, distributed
 from .force_mpo import HybridMPO
 from .force_search import SearchDistillation, SequenceCEM
+from .force_learning_console import format_learning_block
 
 
 def observation_pair(result, extras=None):
@@ -20,6 +21,13 @@ def observation_pair(result, extras=None):
         critic = (extras or {}).get('observations', {}).get('critic', result)
         return result, critic
     return result['policy'], result.get('critic', result['policy'])
+
+
+def average_update_metrics(updates):
+    """One device-to-host transfer per update batch, rather than per loss/step."""
+    names = list(updates[0])
+    packed = torch.stack([torch.stack([update[name] for update in updates]).mean() for name in names])
+    return dict(zip(names, packed.cpu().tolist()))
 
 
 class ForceLearningRunner:
@@ -46,6 +54,11 @@ class ForceLearningRunner:
         obs, critic = observation_pair(env.get_observations())
         self.obs_dim, self.critic_dim = obs.shape[-1], critic.shape[-1]
         base = env.unwrapped
+        if self.method == 'search_distill':
+            # Retain checkpoint metadata even when this environment already has
+            # the policy-only runtime installed from a previous runner.
+            dimensions = getattr(base.observation_manager, 'group_obs_dim', {})
+            self.critic_dim = dimensions.get('critic', (self.critic_dim,))[0]
         if base.observation_manager.active_terms['policy'][-1] != 'previous_cap_memory':
             raise ValueError('Hybrid policy requires previous_cap_memory as the final observation term')
         if env.num_actions != 8 or base.cfg.actions.wbc_force.controller.action_mapping != 'beta':
@@ -67,6 +80,10 @@ class ForceLearningRunner:
             torch.distributed.all_gather_object(sizes, env.num_envs)
             if len(set(sizes)) != 1:
                 raise ValueError('All learner ranks must have the same number of environments')
+        if not self.inference_only and self.method == 'search_distill':
+            from .force_training_runtime import disable_unused_search_critic
+            if disable_unused_search_critic(base) and not self.disable_logs:
+                print('[FORCE] Skipping unused critic observations during search/distillation.', flush=True)
 
     def _validate_search(self):
         cfg, base = self.cfg['algorithm'], self.env.unwrapped
@@ -106,21 +123,25 @@ class ForceLearningRunner:
             raise ValueError('Native FORCE runners support wandb and tensorboard loggers')
 
     def _mpo_iteration(self, obs, critic):
-        reward_sum = 0.
+        start = time.perf_counter()
+        reward_sum = torch.zeros((), device=self.device)
         for _ in range(self.cfg['num_steps_per_env']):
             with torch.no_grad():
                 old_obs, old_critic = obs.clone(), critic.clone()
                 sample = self.alg.policy.actor.sample(old_obs)
                 next_result, reward, done, extras = self.env.step(sample['actions'])
                 obs, critic = observation_pair(next_result, extras)
-                self.alg.observe(obs=old_obs, critic_obs=old_critic, caps=sample['caps'],
+                self.alg.observe(state_is_owned=True, obs=old_obs, critic_obs=old_critic, caps=sample['caps'],
                                  reward=reward.reshape(-1), done=done.reshape(-1).bool(),
                                  next_obs=obs, next_critic_obs=critic)
-                reward_sum += float(reward.mean())
-        values = dict(reward_per_step=reward_sum/self.cfg['num_steps_per_env'])
+                reward_sum += reward.mean()
+        collected = time.perf_counter()
+        values = {}
         if self.alg.replay.size >= self.cfg['algorithm']['warmup_transitions']:
             updates = [self.alg.update() for _ in range(self.cfg['algorithm']['updates_per_iteration'])]
-            values.update({key: sum(item[key] for item in updates)/len(updates) for key in updates[0]})
+            values.update(average_update_metrics(updates))
+        values.update(reward_per_step=float(reward_sum/self.cfg['num_steps_per_env']),
+                      collection_seconds=collected-start, learning_seconds=time.perf_counter()-collected)
         return obs, critic, values, self.cfg['num_steps_per_env']*self.env.num_envs
 
     @torch.no_grad()
@@ -139,25 +160,31 @@ class ForceLearningRunner:
                                f'feature indices {largest.indices.tolist()}, errors {largest.values.tolist()}')
         alive = torch.ones(env.num_envs, device=device, dtype=torch.bool)
         returns = torch.zeros(env.num_envs, device=device)
-        traces = {key: [] for key in ('obs', 'pattern', 'latent', 'valid')}
+        traces = dict(obs=obs.new_empty(env.num_envs, horizon, obs.shape[-1]),
+                      pattern=modes.new_empty(env.num_envs, horizon),
+                      latent=obs.new_empty(env.num_envs, horizon, 8),
+                      valid=alive.new_empty(env.num_envs, horizon))
         for step in range(horizon):
-            sample = self.alg.policy.actor.sample(obs, deterministic=True)
+            actor = self.alg.policy.actor
+            logits, mean = actor.parameters_for_observation(obs)
+            student_pattern = actor.resolve_pattern(obs, logits.argmax(-1))
             override = modes[:, :, step//chunk_steps].flatten()
-            pattern = torch.where(override == 256, sample['pattern'], override)
-            latent = sample['latent']+residual[:, :, step//chunk_steps].reshape(-1, 8)
-            caps = pattern_bits(pattern)*latent.sigmoid()
+            pattern = torch.where(override == 256, student_pattern, override)
+            latent = mean+residual[:, :, step//chunk_steps].reshape(-1, 8)
+            caps = actor.pattern_table[pattern]*latent.sigmoid()
             for key, value in dict(obs=obs, pattern=pattern, latent=latent, valid=alive).items():
-                traces[key].append(value.detach().clone())
+                traces[key][:, step].copy_(value)
             next_result, reward, done, extras = env.step(caps_to_actions(caps))
             returns += self.cfg['algorithm']['gamma']**step*reward.reshape(-1)*alive
             alive &= ~done.reshape(-1).bool()
             obs, critic = observation_pair(next_result, extras)
         # Explicitly exclude every sample after a candidate's first termination.
-        traces = {key: torch.stack(value, 1).reshape(groups, candidates, horizon, *value[0].shape[1:])
+        traces = {key: value.view(groups, candidates, horizon, *value.shape[2:])
                   for key, value in traces.items()}
         return returns.reshape(groups, candidates), traces, float(error), obs, critic
 
     def _search_iteration(self):
+        start = time.perf_counter()
         cfg, env, device = self.cfg['algorithm'], self.env, self.device
         command = env.unwrapped.command_manager.get_term('motion')
         motion = command.motion
@@ -182,6 +209,8 @@ class ForceLearningRunner:
             else:
                 for key in teacher:
                     teacher[key][improved] = selected[key][improved]
+            # Keep only the selected teacher before allocating the next round's trajectories.
+            del trace, selected
         good = search.best_return > baseline+cfg['improvement_threshold']
         valid = teacher['valid'] & good[:, None]
         if bool(valid.any()):
@@ -195,9 +224,11 @@ class ForceLearningRunner:
                       teacher_improvement=float((search.best_return-baseline).mean()),
                       improved_groups_fraction=float(good.float().mean()), teacher_samples=int(valid.sum()),
                       paired_reset_error=pair_error)
+        collected = time.perf_counter()
         if bool(ready):
             updates = [self.alg.update() for _ in range(cfg['updates_per_iteration'])]
-            values.update({key: sum(item[key] for item in updates)/len(updates) for key in updates[0]})
+            values.update(average_update_metrics(updates))
+        values.update(collection_seconds=collected-start, learning_seconds=time.perf_counter()-collected)
         return obs, critic, values, cfg['rounds']*cfg['horizon']*env.num_envs
 
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
@@ -205,6 +236,10 @@ class ForceLearningRunner:
             raise RuntimeError('Training requires a log directory')
         self._logger()
         obs, critic = observation_pair(self.env.get_observations())
+        start_iteration = self.current_learning_iteration
+        total_iterations = start_iteration+num_learning_iterations
+        session_start = time.perf_counter()
+        saved_iteration = None
         for _ in range(num_learning_iterations):
             start = time.perf_counter()
             if self.method == 'hybrid_mpo':
@@ -236,21 +271,17 @@ class ForceLearningRunner:
                     stream.write(json.dumps(values)+'\n')
                 for key, value in values.items():
                     self.writer.add_scalar(key, value, self.current_learning_iteration)
-                self.writer.flush()
-                brief = {key: round(value, 5) for key, value in values.items() if key.startswith('Learner/')}
-                print(f'[{self.method}] iteration {self.current_learning_iteration}, {values["seconds"]:.2f}s: {brief}', flush=True)
-                physical_names = {
-                    'WBCForce/FullMotion/completion_percent': 'full_motion_completion_percent',
-                    'WBCForce/Contact/left_swing_actual_lift_percent': 'left_physical_lift_percent',
-                    'WBCForce/Contact/right_swing_actual_lift_percent': 'right_physical_lift_percent',
-                    'WBCForce/Episode/tracking_good_percent': 'episode_tracking_good_percent',
-                }
-                physical = {name: round(metrics[key], 2) for key, name in physical_names.items() if key in metrics}
-                label = 'search candidates (not student evaluation)' if self.method == 'search_distill' else 'training rollouts'
-                print(f'[{label}] {physical}', flush=True)
+                if hasattr(self.writer, 'flush_scalars'):
+                    self.writer.flush_scalars()
+                print(format_learning_block(
+                    self.method, values, total_iterations=total_iterations,
+                    completed_iterations=self.current_learning_iteration-start_iteration,
+                    elapsed=time.perf_counter()-session_start, iteration_steps=steps*self.gpu_world_size,
+                    success_fraction=getattr(self.env.unwrapped, '_wbc_force_success_fraction', None)), flush=True)
                 if self.current_learning_iteration % self.cfg['save_interval'] == 0:
                     self.save(str(Path(self.log_dir)/f'model_{self.current_learning_iteration}.pt'))
-        if not self.disable_logs:
+                    saved_iteration = self.current_learning_iteration
+        if not self.disable_logs and saved_iteration != self.current_learning_iteration:
             self.save(str(Path(self.log_dir)/f'model_{self.current_learning_iteration}.pt'))
 
     def save(self, path, infos=None):

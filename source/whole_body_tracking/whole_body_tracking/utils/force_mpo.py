@@ -25,13 +25,15 @@ class HybridMPO:
         self.returns = NStepTransitions(cfg['n_step'], cfg['gamma'])
 
     @torch.no_grad()
-    def observe(self, **transition):
+    def observe(self, *, state_is_owned=False, **transition):
         self.policy.actor.normalizer.update(transition['obs'][..., :-9])
         self.q.normalizer.update(transition['critic_obs'])
         # Keep target and online networks in the same observation coordinates.
-        self.target_policy.actor.normalizer.load_state_dict(self.policy.actor.normalizer.state_dict())
-        self.target_q.normalizer.load_state_dict(self.q.normalizer.state_dict())
-        batch = self.returns.add(**transition)
+        for target, source in ((self.target_policy.actor.normalizer, self.policy.actor.normalizer),
+                               (self.target_q.normalizer, self.q.normalizer)):
+            for old, new in zip(target.buffers(), source.buffers()):
+                old.copy_(new)
+        batch = self.returns.add(state_is_owned=state_is_owned, **transition)
         if batch is not None:
             self.replay.add(**batch)
 
@@ -39,7 +41,7 @@ class HybridMPO:
         cfg = self.cfg
         batch = self.replay.sample(cfg['batch_size'], self.device)
         with torch.no_grad():
-            next_sample = self.target_policy.actor.sample(batch['next_obs'], samples=cfg['target_samples'])
+            next_sample = self.target_policy.actor.sample(batch['next_obs'], samples=cfg['target_samples'], encode_actions=False)
             q1, q2 = self.target_q(batch['next_critic_obs'], next_sample['caps'])
             target = batch['reward']+batch['discount']*torch.minimum(q1, q2).mean(0)
         q1, q2 = self.q(batch['critic_obs'], batch['caps'])
@@ -52,7 +54,8 @@ class HybridMPO:
 
         with torch.no_grad():
             old_cat, old_normal = self.target_policy.actor.distributions(batch['obs'])
-            sample = self.target_policy.actor.sample(batch['obs'], samples=cfg['action_samples'])
+            sample = self.target_policy.actor.sample(batch['obs'], samples=cfg['action_samples'],
+                                                    distributions=(old_cat, old_normal), encode_actions=False)
             q1, q2 = self.target_q(batch['critic_obs'], sample['caps'])
             values = torch.minimum(q1, q2)
         eta, alpha_cat, alpha_mean, alpha_std = self.log_duals.exp().unbind()
@@ -62,8 +65,8 @@ class HybridMPO:
         cat, normal = self.policy.actor.distributions(batch['obs'])
         fit = -(weights*(cat.log_prob(sample['mode'])+normal.log_prob(sample['latent']).sum(-1))).sum(0).mean()
         kl_cat = kl_divergence(old_cat, cat).mean()
-        kl_mean = kl_divergence(old_normal, Normal(normal.loc, old_normal.scale)).sum(-1).mean()
-        kl_std = kl_divergence(old_normal, Normal(old_normal.loc, normal.scale)).sum(-1).mean()
+        kl_mean = kl_divergence(old_normal, Normal(normal.loc, old_normal.scale, validate_args=False)).sum(-1).mean()
+        kl_std = kl_divergence(old_normal, Normal(old_normal.loc, normal.scale, validate_args=False)).sum(-1).mean()
         actor_loss = fit+alpha_cat.detach()*kl_cat+alpha_mean.detach()*kl_mean+alpha_std.detach()*kl_std
         self.actor_optimizer.zero_grad()
         actor_loss.backward()
@@ -83,7 +86,7 @@ class HybridMPO:
             self.log_duals.clamp_(-12., 12.)
         update_target(self.target_policy, self.policy, cfg['target_tau'])
         update_target(self.target_q, self.q, cfg['target_tau'])
-        return {name: float(value.detach()) for name, value in dict(
+        return {name: value.detach() for name, value in dict(
             critic_loss=critic_loss, actor_loss=actor_loss, temperature=eta,
             kl_categorical=kl_cat, kl_mean=kl_mean, kl_std=kl_std,
             grad_norm=grad, target_q=target.mean(), sample_weight_max=weights.max(0).values.mean()).items()}

@@ -21,7 +21,10 @@ old selection. No additional cropping, resampling, or repair was applied here.
 This compares the updated dataset versions; the duration and excerpt changes
 mean it does not isolate COM repair alone or guarantee identical episode counts.
 
-Train Beta v1 from the repository root, using the old run's GPU/environment counts
+For current v1 (Hybrid MPO) and v2 (search/distillation), use the
+[new learner commands](../../README.md#force-v1-and-v2-new-learners).
+
+The following archived Beta PPO recipe uses the old run's GPU/environment counts
 and the current -0.15 cap-change penalty:
 
 ```bash
@@ -29,8 +32,8 @@ conda activate hybridmimic
 export XDG_CACHE_HOME="$PWD/.cache"
 export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
 mkdir -p "$WARP_CACHE_PATH"
-CUDA_VISIBLE_DEVICES=0,1,2 python train.py --num_gpus 3 \
-  --task Tracking-WBC-FORCE-T1-v1 \
+WANDB_API_KEY="$WANDB_API_KEY" CUDA_VISIBLE_DEVICES=0,1,2 python train.py --num_gpus 3 \
+  --task Tracking-WBC-FORCE-BETA-T1-v0 \
   --motion_dir retargeted_motion/training_showcase30_repaired_v1 \
   --num_envs 2048 --max_iterations 8000 --device cuda:0 --headless \
   --reference_mode points --seed 42 --start_from_beginning_probability 0.2 \

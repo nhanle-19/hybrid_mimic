@@ -21,7 +21,8 @@ def installed_manager(name):
     spec = importlib.util.find_spec('isaaclab')
     if spec is None or spec.origin is None:
         pytest.skip('Isaac Lab source is required for manager parity')
-    filename = {'RewardManager': 'reward_manager.py', 'TerminationManager': 'termination_manager.py'}[name]
+    filename = {'RewardManager': 'reward_manager.py', 'TerminationManager': 'termination_manager.py',
+                'ObservationManager': 'observation_manager.py'}[name]
     path = Path(spec.origin).parent/'managers'/filename
     tree = ast.parse(path.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
@@ -140,3 +141,41 @@ def test_installation_keeps_explicit_diagnostics_and_custom_managers(managers, m
     before = env.reward_manager.compute.__func__, env.termination_manager.compute.__func__
     assert not runtime.disable_unused_force_episode_logs(env)
     assert before == (env.reward_manager.compute.__func__, env.termination_manager.compute.__func__)
+
+
+def test_search_skips_critic_computation_but_preserves_policy_history_and_layout(monkeypatch):
+    manager_type = installed_manager('ObservationManager')
+    module = ModuleType('isaaclab.managers')
+    module.ObservationManager = manager_type
+    monkeypatch.setitem(sys.modules, 'isaaclab.managers', module)
+    def manager():
+        result = manager_type()
+        result._group_obs_term_names = result.active_terms = {'policy': ['state'], 'critic': ['privileged']}
+        result.calls, result.histories = [], dict(policy=0, critic=0)
+        def compute(group, update_history=False):
+            result.calls.append(group)
+            result.histories[group] += int(update_history)
+            return torch.tensor([result.histories[group]])
+        result.compute_group = compute
+        return result
+    original, optimized = manager(), manager()
+    env = NS(cfg=NS(force_learning_method='search_distill', actions=NS(wbc_force=NS(record_diagnostics=False))),
+             sim=NS(has_gui=lambda: False), recorder_manager=NS(active_terms=[]), observation_manager=optimized)
+    assert runtime.disable_unused_search_critic(env)
+    for update in (False, True, False, True):
+        expected, actual = original.compute(update), optimized.compute(update)
+        assert set(actual) == {'policy'}
+        torch.testing.assert_close(actual['policy'], expected['policy'])
+    assert optimized.calls == ['policy']*4
+    assert optimized.active_terms == original.active_terms
+    assert optimized._obs_buffer['policy'] is actual['policy']
+    for method, diagnostics, gui, recorder in (
+        ('hybrid_mpo', False, False, []), ('search_distill', True, False, []),
+        ('search_distill', False, True, []), ('search_distill', False, False, ['record']),
+    ):
+        env.cfg.force_learning_method = method
+        env.cfg.actions.wbc_force.record_diagnostics = diagnostics
+        env.sim.has_gui = lambda: gui
+        env.recorder_manager.active_terms = recorder
+        env.observation_manager = manager()
+        assert not runtime.disable_unused_search_critic(env)
