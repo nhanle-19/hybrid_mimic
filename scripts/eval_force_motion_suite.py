@@ -27,7 +27,9 @@ def main():
     experiments = {
         'Tracking-WBC-FORCE-T1-v0': 'force',
         'Tracking-WBC-FORCE-LEGACY-T1-v0': 't1_wbc_force',
-        'Tracking-WBC-FORCE-T1-v1': 'force_beta',
+        'Tracking-WBC-FORCE-BETA-T1-v0': 'force_beta',
+        'Tracking-WBC-FORCE-T1-v1': 'force_mpo',
+        'Tracking-WBC-FORCE-T1-v2': 'force_search',
     }
     parser.add_argument('--task', choices=tuple(experiments),
                         default='Tracking-WBC-FORCE-T1-v0')

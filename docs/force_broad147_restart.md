@@ -31,7 +31,7 @@ weights for a future controlled experiment.
 
 The stronger cap-change cost, larger dataset, COM preparation, uniform clip sampling and
 10,000-update budget are intentional changes. Runtime sampling is set by the
-launcher/environment; the uploaded motion files and their preparation manifests
+Python CLI/environment; the uploaded motion files and their preparation manifests
 remain usable without rebuilding or retransferring the dataset. This restart is not a controlled ablation of those changes or a
 bit-for-bit recreation of the historical source tree.
 
@@ -87,25 +87,35 @@ never silently overwritten.
 
 Copy the complete corrected `retargeted_motion/force_broad147_v1/` directory to
 the server, alongside the code/config changes. The prepared motion bundle and its intermediate copies are Git-ignored and
-transferred separately. The frozen recipes and launch scripts remain versioned.
+transferred separately. The frozen recipes and Python entry point remain versioned.
 Training uses real NPZ files and does not need the source mocap or preparation
 cache. No additional source download is needed for this first run.
 
 ```bash
 conda activate hybridmimic
 # Authenticate with an existing W&B login/API-key environment, or wandb login.
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh --dry-run
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/force_broad147_v1/train \
+  --num_envs 4096 --max_iterations 10000 --device cuda:0 --headless \
+  --reference_mode points --seed 42 --start_from_beginning_probability 0.2 \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_broad147_capchange015 \
+  agent.resume=false agent.num_steps_per_env=24 \
+  env.force_sampling.enabled=false env.rewards.action_change.weight=-0.15
 ```
 
-The launcher explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected train
+The command explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected train
 directory, `cuda:0`, 4,096 environments, seed 42, W&B project `hybrid_mimic` and
 10,000 updates (983,040,000 transitions at 24 steps/update). It configures writable
 XDG/Warp caches. Trailing CLI/Hydra arguments can change the budget. The default
 is a server run; the dataset build does not start training. Its run name is
-`force_broad147_capchange015`. `train_force_showcase30.sh` uses the same default
-cap-change weight for an explicitly requested small-set comparison. The
-historical lift-ablation launcher explicitly retains -0.10.
+`force_broad147_capchange015`. The [updated 30-motion instructions](../retargeted_motion/training_showcase30_repaired_v1/README.md)
+use Beta v1 and the same current -0.15 cap-change weight. The historical
+lift-ablation command in the main README explicitly retains -0.10.
 
 After this first run, inspect per-motion training completion and tracking before
 selecting deterministic reviews. Use the actual repaired training NPZs from

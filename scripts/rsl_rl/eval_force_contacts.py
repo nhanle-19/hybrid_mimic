@@ -14,7 +14,8 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--task', choices=('Tracking-WBC-FORCE-T1-v0', 'Tracking-WBC-FORCE-LEGACY-T1-v0',
-                                      'Tracking-WBC-FORCE-T1-v1'),
+                                      'Tracking-WBC-FORCE-BETA-T1-v0',
+                                      'Tracking-WBC-FORCE-T1-v1', 'Tracking-WBC-FORCE-T1-v2'),
                     default='Tracking-WBC-FORCE-T1-v0')
 parser.add_argument('--checkpoint', required=True, type=Path)
 parser.add_argument('--motion_file', required=True, type=Path)
@@ -125,6 +126,34 @@ from whole_body_tracking.utils.wbc_contact_mapping import decode_force_values, e
 
 def array(value):
     return value.detach().cpu().numpy().copy()
+
+
+def configure_physical_capture(base, command):
+    """Record training-quality measurements after physics and before reset."""
+    from whole_body_tracking.tasks.tracking.config.t1_wbc_force2 import reward_terms as quality
+    physical = {}
+    original_compute = base.reward_manager.compute
+
+    def compute_and_capture(dt):
+        value = original_compute(dt=dt)
+        ids, weights, ref_com, points, ref_relative = quality._reference_tracking_geometry(base, command)
+        com, relative = quality._actual_tracking_geometry(base, command, ids, weights, points)
+        reference_clearance, _, ground = quality._reference_clearance(base)
+        frame = int(command.time_steps[0])
+        sensors = [base.scene.sensors[f'{side}_foot_ground_contact'] for side in ('left', 'right')]
+        force = torch.stack([sensor.data.force_matrix_w[0, 0, 0] for sensor in sensors])
+        interval = torch.stack([sensor.data.force_matrix_w_history[0, :, 0, 0, 2].abs().mean()
+                                for sensor in sensors])
+        physical.update(physical_frame=frame, physical_com=array(com[0]),
+            physical_sole_relative=array(relative[0]), physical_ground_force=array(force),
+            physical_interval_load=array(interval), physical_reference_com=array(ref_com[frame]),
+            physical_reference_sole_relative=array(ref_relative[frame]),
+            physical_reference_clearance=array(reference_clearance[frame].reshape(2, 4).amin(-1)),
+            physical_clearance=array((relative[0, ..., 2]+com[0, 2]-ground).amin(-1)))
+        return value
+
+    base.reward_manager.compute = compute_and_capture
+    return physical
 
 
 def normalized(value):
@@ -467,7 +496,9 @@ def main():
         print('[CONTACT EVAL] Explicit controller overrides: '+json.dumps(controller_overrides), flush=True)
     saved_agent = yaml.safe_load((checkpoint.parent/'params/agent.yaml').read_text())
     if saved_agent['policy']['class_name'] != agent.policy.class_name:
-        raise ValueError('Checkpoint policy differs from the selected task; FORCE v1 requires a Beta checkpoint')
+        raise ValueError('Checkpoint policy differs from task; old Beta checkpoints use Tracking-WBC-FORCE-BETA-T1-v0')
+    if saved_agent.get('learner') != getattr(agent, 'learner', None):
+        raise ValueError('Checkpoint learning method differs from the selected task')
     agent_config = agent.to_dict()
     for key in ('policy', 'empirical_normalization', 'algorithm'):
         agent_config[key] = saved_agent[key]
@@ -502,11 +533,16 @@ def main():
     configure_momentum_tilt(term, args.momentum_tilt_gain)
     configure_relative_com(term, args.relative_com_gain, args.relative_com_anchor,
                            motion=command.motion, switch_margin=args.relative_com_switch_margin)
+    physical = configure_physical_capture(base, command) if 'LEGACY' not in args.task else {}
     full_reference = {}
     try:
         obs, _ = env.reset()
         if manual_actions is None:
-            runner = OnPolicyRunner(env, agent_config, log_dir=None, device=base.device)
+            runner_class = OnPolicyRunner
+            if agent_config.get('learner') in ('hybrid_mpo', 'search_distill'):
+                from whole_body_tracking.utils.force_learning_runner import ForceLearningRunner
+                runner_class = ForceLearningRunner
+            runner = runner_class(env, agent_config, log_dir=None, device=base.device)
             runner.load(str(checkpoint))
             policy = runner.get_inference_policy(device=base.device)
         else:
@@ -531,6 +567,10 @@ def main():
                     [term.references['frames'][foot][field] for foot in FEET], 1))
             full_reference['full_reference_q'] = array(term.references['q'])
             full_reference['full_reference_momentum'] = array(term.references['momentum'])
+            if 'LEGACY' not in args.task:
+                from whole_body_tracking.tasks.tracking.config.t1_wbc_force2.reward_terms import _reference_clearance
+                full_reference['full_training_reference_clearance'] = array(
+                    _reference_clearance(base)[0].reshape(-1, 2, 4).amin(-1))
             if args.relative_com_anchor == 'slower_reference_foot' or evaluation_controller.get('relative_com_position_gain', 0.):
                 velocities = torch.stack([term.references['frames'][foot]['velocity'] for foot in FEET], 1)
                 indices = reference_support_indices(velocities, command.motion.clip_slices,
@@ -566,9 +606,18 @@ def main():
                            reference_momentum=array(term.references['momentum'][frame]),
                            pre_ground_force=array(term._gpu_ground_forces()[0]),
                            body_contact_force=array(base.scene.sensors['contact_forces'].data.net_forces_w[0]))
+                if manual_actions is None and hasattr(runner.alg.policy.actor, 'concentrations'):
+                    normalized_obs = runner.obs_normalizer(obs)
+                    alpha, beta = runner.alg.policy.actor.concentrations(normalized_obs)
+                    rec.update(policy_observation=array(obs[0]), normalized_policy_observation=array(normalized_obs[0]),
+                               beta_alpha=array(alpha[0]), beta_beta=array(beta[0]))
                 for field in ('position', 'rotation', 'velocity'):
                     rec['foot_'+field] = array(torch.stack([state['frames'][f][field][0] for f in FEET]))
                 obs, _, dones, _ = env.step(chosen)
+                if physical:
+                    if physical['physical_frame'] != frame:
+                        raise RuntimeError('Physical readout and executed reference frame differ')
+                    rec.update(physical)
                 failed = bool(dones[0])
                 # A terminated environment has already reset; never record its
                 # new state as the terminal state of the attempted motion.
@@ -642,6 +691,9 @@ def main():
                             'Unmodified learned caps, no geometry gate or manual schedule' if args.manual_labels is None
                             else 'Archived manual raw caps with current controller gains and force maxima; no learned policy or geometry gate'),
             measurement='Pre-policy-step kinematics; diagnostic wrench at first physics substep after each QP solve; post forces at last policy substep. Reset samples excluded.',
+            physical_measurement=('audit_physical_*: synchronized post-physics/pre-reset training geometry, '
+                'instantaneous ground force, and physics-interval mean absolute vertical force; '
+                'terminal failure states included.' if physical else None),
             simulation_device=base.device, torso_guards=True, reference_wrap=False,
             height_termination_threshold_m=cfg.terminations.anchor_pos.params['threshold'])
         if term.records:

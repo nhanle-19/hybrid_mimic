@@ -110,6 +110,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
 
+    if args_cli.motion_file is not None:
+        env_cfg.commands.motion.motion_file = args_cli.motion_file
+
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
@@ -135,7 +138,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     env = RslRlVecEnvWrapper(env)
 
     # load previously trained model
-    ppo_runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
+    runner_class = OnPolicyRunner
+    if getattr(agent_cfg, 'learner', None) in ('hybrid_mpo', 'search_distill'):
+        from whole_body_tracking.utils.force_learning_runner import ForceLearningRunner
+        runner_class = ForceLearningRunner
+    ppo_runner = runner_class(env, agent_cfg.to_dict(), log_dir=None, device=env.unwrapped.device)
     ppo_runner.load(resume_path)
 
     # obtain the trained policy for inference

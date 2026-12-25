@@ -334,7 +334,11 @@ def main(env_cfg, agent_cfg):
             print(f'[INFO] QP-only tracking: reference feedback + {action_name}; manual policy actions.', flush=True)
         else:
             from rsl_rl.runners import OnPolicyRunner
-            runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=env.unwrapped.device)
+            runner_class = OnPolicyRunner
+            if getattr(agent_cfg, 'learner', None) in ('hybrid_mpo', 'search_distill'):
+                from whole_body_tracking.utils.force_learning_runner import ForceLearningRunner
+                runner_class = ForceLearningRunner
+            runner = runner_class(env, agent_cfg.to_dict(), log_dir=None, device=env.unwrapped.device)
             runner.load(path)
             policy = runner.get_inference_policy(device=env.unwrapped.device)
             print(f'[INFO] Loaded {action_name} policy: {path}', flush=True)

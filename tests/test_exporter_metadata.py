@@ -29,10 +29,11 @@ def exporter(monkeypatch):
 
 
 @pytest.mark.parametrize("hybrid", [False, True, "wbc_acc", "wbc_force", "wbc_force2", "wbc_force2_pd",
-                                   "wbc_force_beta", "wbc_force2_full", "wbc_force2_v1", "wbc_force2_v1_full", "wbc_authority"])
+                                   "wbc_force_beta", "hybrid_mpo", "search_distill", "wbc_force2_full", "wbc_force2_v1", "wbc_force2_v1_full", "wbc_authority"])
 @pytest.mark.parametrize("nominal", [False, True])
 def test_metadata_export(exporter, tmp_path, hybrid, nominal):
-    beta = hybrid == 'wbc_force_beta'
+    learning_method = hybrid if hybrid in ('hybrid_mpo', 'search_distill') else None
+    beta = hybrid == 'wbc_force_beta' or learning_method is not None
     learned_gains = hybrid == 'wbc_force2_pd'
     full_reference = hybrid in ('wbc_force2_full', 'wbc_force2_v1_full')
     height_difference = hybrid in ('wbc_force2_v1', 'wbc_force2_v1_full')
@@ -116,6 +117,10 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
     elif hybrid:
         env.hybrid_controller = NS(action_dim=57, end_effector_names=["left_foot", "right_foot", "left_hand", "right_hand"],
             desired_linear_velocity_scale=.25, desired_angular_velocity_scale=.5, torque_action_scale=.1)
+    if learning_method:
+        env.cfg = NS(force_learning_method=learning_method)
+        memory = NS(func=NS(export_metadata={'actor_previous_cap_memory': 'last nine raw inputs'}))
+        env.observation_manager.cfg.policy.previous_cap_memory = memory
     model = onnx.helper.make_model(onnx.helper.make_graph([], "metadata_test", [], []))
     onnx.save(model, tmp_path / "policy.onnx")
     exporter.attach_onnx_metadata(env, "test_run", str(tmp_path))
@@ -148,8 +153,13 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
             + (';posture_gain=default*(1+relative_range*tanh(u))' if learned_gains else ''))
         if beta:
             import json
-            assert metadata['policy_distribution'] == 'Beta'
-            assert metadata['policy_inference'] == 'Beta_mean_alpha/(alpha+beta)'
+            if learning_method:
+                assert metadata['learning_method'] == learning_method
+                assert metadata['policy_distribution'] == 'Categorical_256_patterns_plus_repeat_and_latent_Normal'
+                assert metadata['actor_previous_cap_memory'] == 'last nine raw inputs'
+            else:
+                assert metadata['policy_distribution'] == 'Beta'
+                assert metadata['policy_inference'] == 'Beta_mean_alpha/(alpha+beta)'
             assert json.loads(metadata['policy_action_transform_json'])['type'] == 'beta_lower_dead_zone'
         if learned_gains:
             import json
@@ -165,7 +175,7 @@ def test_metadata_export(exporter, tmp_path, hybrid, nominal):
         assert metadata["contact_gating"] == "learned_force_caps"
         assert metadata["qp_contact_model"] == "sole_corners"
         assert metadata["qp_contact_point_definition"] == "stored_sole_vertices_in_foot_link_frame"
-        assert metadata["contact_measurements_required"] == "False"
+        assert metadata["contact_measurements_required"] == str(bool(learning_method))
         if full_reference:
             assert metadata['actor_reference_body_selection'] == 'anchor_only'
             assert metadata['actor_reference_layout'] == (

@@ -1,10 +1,7 @@
-"""Validate real configclass inheritance and public task/launcher contracts."""
-import argparse
+"""Validate real configclass inheritance and public task contracts."""
 import ast
 import importlib.util
 from pathlib import Path
-import shlex
-import subprocess
 import sys
 from types import ModuleType, SimpleNamespace as NS
 
@@ -84,21 +81,8 @@ def test_registration_and_beta_config_preserve_shared_v0(monkeypatch):
         execute_definitions(CONFIG/folder/'__init__.py',
                             dict(__name__=folder, gym=NS(register=register), flat_env_cfg=module))
     assert set(registry) == {'Tracking-WBC-FORCE-T1-v0', 'Tracking-WBC-FORCE-T1-Eval-v0',
-                             'Tracking-WBC-FORCE-T1-v1', 'Tracking-WBC-FORCE-T1-Eval-v1'}
-    assert registry['Tracking-WBC-FORCE-T1-v1']['env_cfg_entry_point'] is namespace['T1WBCForceBetaEnvCfg']
-
-
-def test_beta_launcher_selects_v1_wandb_and_allows_overrides():
-    command = subprocess.check_output(['bash', str(ROOT/'scripts/train_force_beta.sh'), '--dry-run'], text=True)
-    parser = argparse.ArgumentParser()
-    for flag in ('task', 'run_name', 'logger', 'log_project_name', 'device'):
-        parser.add_argument('--'+flag)
-    args, _ = parser.parse_known_args(shlex.split(command)[2:])
-    assert args.task == 'Tracking-WBC-FORCE-T1-v1'
-    assert args.logger == 'wandb' and args.log_project_name == 'hybrid_mimic'
-    assert args.device == 'cuda:0' and args.run_name.startswith('force_beta_')
-    assert 'agent.resume=false' in command and 'env.rewards.action_change.weight=-0.15' in command
-    assert not (ROOT/'scripts/train_force2.sh').exists()
+                             'Tracking-WBC-FORCE-BETA-T1-v0', 'Tracking-WBC-FORCE-BETA-T1-Eval-v0'}
+    assert registry['Tracking-WBC-FORCE-BETA-T1-v0']['env_cfg_entry_point'] is namespace['T1WBCForceBetaEnvCfg']
 
 
 @pytest.mark.parametrize('mapping', ['sigmoid', 'beta'])

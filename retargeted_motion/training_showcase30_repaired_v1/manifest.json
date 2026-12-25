@@ -87,7 +87,7 @@
     "max_iterations": 8000,
     "action_change_weight": -0.1,
     "length_weighted_sampling": false,
-    "launcher": "scripts/train_force_showcase30_repaired.sh"
+    "entry_point": "train.py"
   },
   "validation": {
     "hashes": true,

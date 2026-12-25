@@ -347,7 +347,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     env = RslRlVecEnvWrapper(env)
 
     # create runner from rsl-rl
-    runner = OnPolicyRunner(
+    runner_class = OnPolicyRunner
+    if getattr(agent_cfg, 'learner', None) in ('hybrid_mpo', 'search_distill'):
+        from whole_body_tracking.utils.force_learning_runner import ForceLearningRunner
+        runner_class = ForceLearningRunner
+    runner = runner_class(
         env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device, registry_name=registry_name
     )
     from whole_body_tracking.utils.force_training_runtime import disable_unused_force_episode_logs

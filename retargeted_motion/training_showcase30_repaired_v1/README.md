@@ -21,21 +21,35 @@ old selection. No additional cropping, resampling, or repair was applied here.
 This compares the updated dataset versions; the duration and excerpt changes
 mean it does not isolate COM repair alone or guarantee identical episode counts.
 
-From the repository root:
+Train Beta v1 from the repository root, using the old run's GPU/environment counts
+and the current -0.15 cap-change penalty:
 
 ```bash
 conda activate hybridmimic
-CUDA_VISIBLE_DEVICES=0,1,2 bash scripts/train_force_showcase30_repaired.sh
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0,1,2 python train.py --num_gpus 3 \
+  --task Tracking-WBC-FORCE-T1-v1 \
+  --motion_dir retargeted_motion/training_showcase30_repaired_v1 \
+  --num_envs 2048 --max_iterations 8000 --device cuda:0 --headless \
+  --reference_mode points --seed 42 --start_from_beginning_probability 0.2 \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_beta_showcase30_repaired_capchange015 \
+  agent.resume=false agent.num_steps_per_env=24 \
+  env.force_sampling.enabled=false env.rewards.action_change.weight=-0.15
 ```
 
-The launcher sets writable repository-local caches and uses W&B project
-`hybrid_mimic`; authenticate with `wandb login` if needed. It starts a fresh
-`Tracking-WBC-FORCE-T1-v0` Gaussian PPO run with the December 9 recipe: 3 GPUs,
-2,048 environments per GPU, 24 steps per environment, an 8,000-update budget,
-uniform clip selection throughout, and cap-change weight -0.1. This is 6,144
-environments and 147,456 transitions per update. Compare checkpoint 6,000 with
-the previously evaluated old checkpoint 6,000. Current implementation fixes
-remain in place; this does not restore a historical source tree.
+Authenticate W&B with `wandb login` if needed. The command starts a fresh run with
+3 GPUs, 2,048 environments per GPU, 24 steps per environment, an 8,000-update
+budget, fixed posture gains, and uniform clip selection throughout. This is
+6,144 environments and 147,456 transitions per update. Compare checkpoint 6,000
+with the previously evaluated old checkpoint 6,000. Beta sampling and the stronger
+cap-change penalty are additional changes from that historical Gaussian run;
+matching GPU/environment counts does not make this an NPZ-only comparison.
 
-Use `bash scripts/train_force_showcase30_repaired.sh --dry-run` to inspect the
-command without starting training. Trailing arguments override defaults.
+For an explicit historical policy/reward comparison, change the task to
+`Tracking-WBC-FORCE-T1-v0`, the run name to `force_showcase30_repaired_dec9_recipe`,
+and the cap-change override to `env.rewards.action_change.weight=-0.1`.
+Current implementation fixes and the documented reference-duration changes still
+remain; this does not restore a historical source tree.

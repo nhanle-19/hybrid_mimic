@@ -177,7 +177,9 @@ def test_invalid_gain_rejected_before_starting_evaluation(tmp_path, monkeypatch,
     (None, 'force'),
     ('Tracking-WBC-FORCE-T1-v0', 'force'),
     ('Tracking-WBC-FORCE-LEGACY-T1-v0', 't1_wbc_force'),
-    ('Tracking-WBC-FORCE-T1-v1', 'force_beta'),
+    ('Tracking-WBC-FORCE-BETA-T1-v0', 'force_beta'),
+    ('Tracking-WBC-FORCE-T1-v1', 'force_mpo'),
+    ('Tracking-WBC-FORCE-T1-v2', 'force_search'),
 ])
 @pytest.mark.parametrize('history', [False, True])
 def test_task_selects_its_checkpoint_and_checks_archived_results(tmp_path, monkeypatch, task, experiment, history):

@@ -137,7 +137,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     env = RslRlVecEnvWrapper(env)
 
     # load previously trained model
-    ppo_runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
+    runner_class = OnPolicyRunner
+    if getattr(agent_cfg, 'learner', None) in ('hybrid_mpo', 'search_distill'):
+        from whole_body_tracking.utils.force_learning_runner import ForceLearningRunner
+        runner_class = ForceLearningRunner
+    ppo_runner = runner_class(env, agent_cfg.to_dict(), log_dir=None, device=env.unwrapped.device)
     ppo_runner.load(resume_path)
 
     # obtain the trained policy for inference

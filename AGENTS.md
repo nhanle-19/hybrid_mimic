@@ -18,11 +18,26 @@
 
 ## Training preferences
 
-- Always recommend Weights & Biases (`--logger wandb`) with
-  `--log_project_name hybrid_mimic` for training. Use another logger only when
-  the user explicitly requests it. Apply this to smoke runs as well.
+- Use direct Python commands from the repository root, normally
+  `python train.py ...`. Do not create or recommend `.sh` training wrappers
+  unless explicitly requested.
+- Start requested Python commands with the literal prefix
+  `WANDB_API_KEY="$WANDB_API_KEY"`, before any other environment assignments
+  and `python`. Reference the existing variable; never expand or print its value
+  while preparing commands or put an actual key in a file.
+- Keep commands minimal: verify the selected entry point/task's current defaults
+  and omit arguments, Hydra overrides, and setup already provided by those
+  defaults. Include required inputs and requested non-default settings only;
+  the W&B environment prefix above is explicitly requested. Do not repeat default
+  task, logger/project, device, seed, reward, sampling, or PPO settings for emphasis.
+- FORCE v0 and archived Beta PPO use the current cap-change weight `-0.15`. Use historical
+  `-0.1` only for an explicitly requested historical reward comparison. Matching
+  GPU/environment counts alone does not imply reverting reward settings.
+- Use Weights & Biases with project `hybrid_mimic` for training, including smoke
+  runs. Add `--logger wandb` and `--log_project_name hybrid_mimic` only when needed
+  to override different defaults. Use another logger only when explicitly requested.
 - The user's "default", "flat", or "BeyondMimic" baseline means
-  `Tracking-Flat-T1-v0`. Use an explicit `--task` in suggested commands;
+  `Tracking-Flat-T1-v0`. Select that baseline with `--task Tracking-Flat-T1-v0`;
   `train.py` currently defaults to WBC-FORCE, which is a separate task.
 - `Tracking-Hybrid-T1-v0` is the separate centroidal-hybrid task. Do not
   substitute it or WBC-FORCE for the flat baseline.
@@ -32,9 +47,10 @@
   use `--motion_dir retargeted_motion/training_failure14` or the full
   `retargeted_motion/training_list`. Keep flat clip selection and boundary handling
   in `FlatMotionCommand`; preserve the original shared reset and FORCE advancement.
-- Run from the repository root with `conda activate hybridmimic`. Include
-  `CUDA_VISIBLE_DEVICES` when giving server launch commands. With one physical
-  GPU exposed, use `--device cuda:0` regardless of its physical index.
+- Run from the repository root with `conda activate hybridmimic`. Set
+  `CUDA_VISIBLE_DEVICES` when needed to select physical GPUs. With one physical
+  GPU exposed, the logical device is `cuda:0` regardless of its physical index;
+  omit `--device cuda:0` when it is already the default.
 - Authenticate W&B with `wandb login` or an existing `WANDB_API_KEY`.
   Never put actual credentials in repository files.
 
@@ -55,8 +71,10 @@
 
 The server has previously failed during Warp initialization with
 `PermissionError: [Errno 13] Permission denied: '/ephemeral/cache'`.
-For server launch instructions, set writable cache paths after activating the
-environment and from the repository root, in the same shell as training:
+The root `python train.py` entry point already configures writable repository-local
+cache paths; omit redundant cache exports and directory creation for that command.
+For entry points that do not configure them, set writable cache paths after
+activating the environment and from the repository root, in the same shell:
 
 ```bash
 export XDG_CACHE_HOME="$PWD/.cache"

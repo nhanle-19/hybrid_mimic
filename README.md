@@ -2,8 +2,8 @@
 
 Two Booster T1 tasks learn reference-conditioned settings for a whole-body QP
 controller. WBC-ACC learns force caps and foot-acceleration tracking weights;
-WBC-FORCE learns force caps. FORCE v0 uses Gaussian sampling; FORCE v1 uses
-bounded Beta sampling. Optional Cartesian tracking is disabled by default.
+WBC-FORCE learns force caps. FORCE v0 uses Gaussian PPO; v1 uses Hybrid MPO; v2 uses automatic
+sequence search and policy distillation. Optional Cartesian tracking is disabled by default.
 
 | Use | Task |
 | --- | --- |
@@ -14,8 +14,11 @@ bounded Beta sampling. Optional Cartesian tracking is disabled by default.
 | Standing controller test | `Standing-WBC-ACC-T1-v0` |
 | FORCE v0 training (Gaussian, domain randomization) | `Tracking-WBC-FORCE-T1-v0` |
 | FORCE v0 evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v0` |
-| FORCE v1 training (Beta, domain randomization) | `Tracking-WBC-FORCE-T1-v1` |
+| FORCE v1 training (Hybrid MPO, domain randomization) | `Tracking-WBC-FORCE-T1-v1` |
 | FORCE v1 evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v1` |
+| FORCE v2 training (search/distillation, nominal physics) | `Tracking-WBC-FORCE-T1-v2` |
+| FORCE v2 evaluation (nominal physics) | `Tracking-WBC-FORCE-T1-Eval-v2` |
+| Archived Beta PPO | `Tracking-WBC-FORCE-BETA-T1-v0` |
 | Legacy force-cap standing test | `Standing-WBC-FORCE-T1-v0` |
 
 The default baseline means `Tracking-Flat-T1-v0`; see
@@ -23,10 +26,10 @@ The default baseline means `Tracking-Flat-T1-v0`; see
 `--task` to select it. The script's current CLI default is
 `Tracking-WBC-FORCE-T1-v0`: full domain randomization,
 sole-point/COM tracking, and eight force-cap outputs with fixed posture Kp/Kd.
-With `hybridmimic` active, `bash scripts/train_force.sh` starts a fresh run on
-the corrected 147-motion library in `retargeted_motion/force_broad147_v1/train/` and saves
-checkpoints to `logs/rsl_rl/force/`. `--task` can be omitted when calling
-`train.py` directly; a motion source is still required.
+Use direct `python train.py` commands with an explicit task and motion directory;
+the [broad147 command](#train-wbc-force) uses the corrected 147-motion library
+and saves checkpoints to `logs/rsl_rl/force/`. For the updated versions of the
+historical 30 motions, see [the 30-motion training command](retargeted_motion/training_showcase30_repaired_v1/README.md).
 
 Both FORCE2 versions and the FORCE2-DR alias are retired: their task registrations
 and `train_force2.sh` launcher have been removed. Shared controller code still lives
@@ -35,52 +38,42 @@ in the `t1_wbc_force2` package; saved runs and historical source remain availabl
 with `logs/history/t1_wbc_force/`. Standing/toy FORCE fixtures retain their
 legacy controller. Retained checkpoints and saved run configs keep their original contents.
 
-### FORCE v1: PPO with Beta sampling
+### FORCE v1 and v2: new learners
 
-`Tracking-WBC-FORCE-T1-v1` keeps FORCE's controller, observations, domain
-randomization and rewards, including the **−0.15 cap-change penalty**. Each of
-its eight corner actions has two learned, state-dependent Beta concentrations.
-Samples stay in `[0, 1]`; there is no Gaussian sample or sigmoid in this path:
+Both tasks learn the existing eight corner force caps with fixed posture gains.
+V1 uses **Hybrid MPO**: a categorical policy chooses a coordinated zero-cap
+pattern or repeats its previous pattern; continuous outputs set the active cap
+magnitudes. Replay, twin Q functions and separate categorical/continuous KL
+constraints replace PPO. V2 uses **automatic simulator sequence search and
+policy distillation**: parallel candidates start at the same reference frame,
+search short cap sequences, and teach the policy only when they outperform it.
+No manually labeled control frames are required.
 
-```text
-u ~ Beta(alpha, beta)
-cap = clip((u - 0.10) / 0.90, 0, 1)
-normal_force_limit = cap * one_robot_body_weight
-```
+Both add measured clearance/load feedback and previous-cap memory. Physical
+swing-clearance penalties are enabled (v1 −0.2, v2 −0.3); the cap-change penalty
+remains −0.15. V1 retains domain randomization. V2 searches under nominal physics
+so candidates can be compared from matching states. These are new training
+experiments, not a claim of improved lift success.
 
-Every sample at or below `0.10` produces **exactly zero** cap. PPO scores the
-original sampled `u`, with Beta log probabilities, entropy and old-to-new KL.
-Concentrations are `1 + softplus(network_output)`, capped at 1000, initially
-about 1.1; they learn both location and spread. Entropy weight is 0.001. At
-inference and ONNX/JIT export the policy returns `alpha / (alpha + beta)`;
-the controller then applies the same decoder. Export metadata records it.
-Beta bounds samples; temporal smoothness still depends on learning and the
-cap-change penalty. No hard slew limit is imposed.
-
-Start **fresh training**: Gaussian v0 checkpoints cannot resume as Beta v1.
-V1 supports eight force-cap actions with fixed posture gains. From the repository root:
+Start fresh; old Gaussian and Beta checkpoints are incompatible with the new
+learners. From the repository root:
 
 ```bash
 conda activate hybridmimic
-wandb login  # Or use an existing WANDB_API_KEY.
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_beta.sh
+WANDB_API_KEY="$WANDB_API_KEY" python train.py --task Tracking-WBC-FORCE-T1-v1 --motion_dir retargeted_motion/training_showcase30_repaired_v1 --headless
+WANDB_API_KEY="$WANDB_API_KEY" python train.py --task Tracking-WBC-FORCE-T1-v2 --motion_dir retargeted_motion/training_showcase30_repaired_v1 --headless
 ```
 
-The launcher sets writable caches, uses `--device cuda:0`, trains on
-`retargeted_motion/force_broad147_v1/train`, and passes
-`--logger wandb --log_project_name hybrid_mimic`. Checkpoints go to
-`logs/rsl_rl/force_beta/`. Use `bash scripts/train_force_beta.sh --dry-run` to
-inspect the command; trailing arguments override its defaults. The existing
-`train_force.sh` and CLI default continue to select Gaussian v0.
+These commands are alternatives. Both default to W&B project `hybrid_mimic`.
+Checkpoints go to `logs/rsl_rl/force_mpo/` and `logs/rsl_rl/force_search/`.
+For v2, the environment count per GPU must be divisible by the default 16
+candidates. The default 1024 environments provide 64 independent search groups.
+See [method details, compute budget, validation and evaluation](docs/force_learning_methods.md).
 
-Evaluate the newest Beta checkpoint on the fixed 16-motion suite with:
-
-```bash
-CUDA_VISIBLE_DEVICES=0 python scripts/eval_force_motion_suite.py \
-  --task Tracking-WBC-FORCE-T1-v1 \
-  --motions retargeted_motion/evaluation_hard16 \
-  --device cuda:0 --output outputs/evaluations/force/beta_hard16
-```
+Old Beta PPO checkpoints remain usable with `Tracking-WBC-FORCE-BETA-T1-v0`
+(training/contacts evaluation) or `Tracking-WBC-FORCE-BETA-T1-Eval-v0` (playback).
+They remain in `logs/rsl_rl/force_beta/`. Their saved configurations and weights
+are unchanged. Beta inference still uses its mean and original bounded decoder.
 
 See [the controller formulation and validation commands](docs/wbc_acc_controller.md).
 See [WBC-FORCE's learned force inequalities and commands](docs/wbc_force_controller.md).
@@ -325,17 +318,16 @@ and forwards the remaining arguments to `scripts/rsl_rl/train.py`. This command
 starts a fresh run with **4096 environments per GPU, 8192 total**, for 30000 PPO
 iterations, using W&B project `hybrid_mimic`. For a short integration check, use
 `--num_envs 64 --max_iterations 3`. The prepared dataset is ignored by Git and
-must already exist on the server. `scripts/train_force_2gpu.sh` remains a shortcut
-for the command above.
+must already exist on the server.
 
 After simulation startup, each worker prepares the motion references on CPU.
 Rank 0 prints progress about every 15 seconds between clips and a completion
 summary, instead of dumping every clip's report and filename. Detailed reference
 preparation reports remain available to the evaluation exporters.
 
-PD gains are **learned by default**. Add `--freeze_pd` to hold the configured
-posture gains fixed (Kp=225, Kd=30 by default). This uses eight force-cap actions
-instead of ten actions, so start a fresh run when switching from learned PD;
+FORCE posture gains are **fixed by default** at Kp=225, Kd=30. `--freeze_pd` can
+make that choice explicit. Fixed PD uses eight force-cap actions instead of the
+ten actions in learned-PD experiments, so start a fresh run when switching from learned PD;
 an existing ten-action checkpoint cannot resume into the eight-action policy.
 The fixed exploration standard deviation is separate from the PD gains.
 
@@ -362,7 +354,7 @@ rollout boundary, not coverage of every motion phase.
 
 Gaussian FORCE v0 outputs **eight actions**: left sole corners 0–3, then right
 sole corners 0–3 in stored `sole_vertices` order. Optional learned posture gains
-add two actions. Beta v1 uses the bounded decoder described above. For v0, decode each cap with
+add two actions. archived Beta PPO uses the bounded decoder described above. For v0, decode each cap with
 `c_i = clip((sigmoid(action_i)-0.1)/0.9, 0, 1)`; the QP enforces
 `0 <= Fz_i <= robot_mass * 9.81 * c_i` N independently at each corner.
 The Gaussian mean is the unrestricted linear actor output in training,
@@ -468,10 +460,21 @@ W&B login or `WANDB_API_KEY` environment, or authenticate with `wandb login`:
 
 ```bash
 conda activate hybridmimic
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/force_broad147_v1/train \
+  --num_envs 4096 --max_iterations 10000 --device cuda:0 --headless \
+  --reference_mode points --seed 42 --start_from_beginning_probability 0.2 \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_broad147_capchange015 \
+  agent.resume=false agent.num_steps_per_env=24 \
+  env.force_sampling.enabled=false env.rewards.action_change.weight=-0.15
 ```
 
-The launcher explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected
+The command explicitly selects `Tracking-WBC-FORCE-T1-v0`, the corrected
 147-motion train directory, **4,096 environments and 10,000 iterations**, W&B
 project `hybrid_mimic`, `cuda:0`, writable XDG/Warp caches and a fresh policy.
 It saves checkpoints every 500 iterations and at completion in
@@ -479,8 +482,8 @@ It saves checkpoints every 500 iterations and at completion in
 adjustments disabled. Domain randomization is enabled. Trailing CLI/Hydra
 arguments can change the budget or explicitly select another motion directory.
 
-**Current restart:** use the frozen corrected library in
-`retargeted_motion/force_broad147_v1/train/` through `scripts/train_force.sh`.
+**Broad147 restart:** use the frozen corrected library in
+`retargeted_motion/force_broad147_v1/train/` with the direct Python command above.
 See [the restored recipe, preparation and evaluation plan](docs/force_broad147_restart.md).
 Keep `training_list/` and other historical libraries unchanged for comparisons.
 Copy the complete corrected dataset directory to the training server before launch.
@@ -713,15 +716,15 @@ provenance, and independently checked replay traces are in
 `outputs/diagnostics/force/2026-12-20_manual_qp_tuning/`. Isaac Sim again exited
 with a cleanup SIGSEGV after saving the complete diagnostic artifacts.
 
-To reproduce the controlled FORCE lift experiment from December 9, use
-`scripts/train_force_lift_ablation.sh`. Both variants resume
+To reproduce the controlled FORCE lift experiment from December 9, use the
+direct Python command below. Both variants resume
 `logs/rsl_rl/force/2026-12-09_04-36-18_force_fixed_pd/model_6000.pt` on the same
 30-motion library, with the original FORCE rewards and 576-input policy.
 They explicitly retain equal clip selection, disable the later mean
 regularizer, and restore the December 9 training controller settings
 (torque smoothing `0`, torso-height guard `0.25 m`). The earlier `0.02`
 smoothing showcase was an evaluation override, not that run's training setting.
-The ordinary showcase and broad147 launchers start fresh policies with uniform
+The ordinary showcase and broad147 commands start fresh policies with uniform
 clip selection throughout training. Length-based selection is disabled.
 
 The only reward difference is `swing_clearance`: disabled in `baseline` and
@@ -736,15 +739,35 @@ This is an opt-in hypothesis test, not a demonstrated 80% lift result.
 ```bash
 conda activate hybridmimic
 wandb login  # Or use an existing WANDB_API_KEY in the environment.
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_lift_ablation.sh baseline
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_lift_ablation.sh clearance
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/training_showcase30 \
+  --reference_mode points --seed 42 \
+  --num_envs 512 --max_iterations 200 --device cuda:0 --headless \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_lift_baseline_from_dec9_6000 \
+  agent.resume=true \
+  agent.load_run=2026-12-09_04-36-18_force_fixed_pd \
+  agent.load_checkpoint=model_6000.pt agent.save_interval=100 \
+  agent.force_mean_regularization.coefficient=0.0 \
+  env.force_reward_rate=2.5 env.rewards.action_change.weight=-0.1 \
+  env.force_sampling.enabled=false \
+  env.actions.wbc_force.controller.torque_smoothing_weight=0.0 \
+  env.terminations.anchor_pos.params.threshold=0.25 \
+  env.rewards.swing_clearance.weight=0.0
 ```
 
-Run from the repository root. The launcher sets writable Warp/cache paths and
+For the clearance variant, run the same command with
+`--run_name force_lift_clearance_from_dec9_6000` and
+`env.rewards.swing_clearance.weight=-0.1`.
+
+Run from the repository root. The command sets writable Warp/cache paths and
 uses `--device cuda:0`, W&B project `hybrid_mimic`, 512 environments, and
 **200 additional PPO updates** per continuation, saving every 100 updates.
-Trailing arguments override these budgets. `baseline --dry-run` or
-`clearance --dry-run` prints the exact command without training. Both runs
+Edit the explicit arguments to change these budgets. Both runs
 load the same policy, critic, normalization and optimizer checkpoint. The motion
 runner also restores PPO's adaptive learning-rate scalar from the loaded
 optimizer; otherwise RSL-RL starts that scalar at the configured initial rate
@@ -796,9 +819,10 @@ without measured robot state or randomized simulator inertials. All existing
 position and velocity inputs remain. This input change requires a new training
 run; the old 546-input checkpoints cannot be resumed directly.
 
-FORCE v1 uses the same observation layout as FORCE v0. The retired FORCE2
+Archived Beta PPO uses the same observation layout as FORCE v0. New v1/v2
+append physical contact feedback and previous-cap memory, for 589 policy inputs. The retired FORCE2
 redesign's extra clearance/height-difference inputs and physical reward set
-are not part of Beta v1. Beta diagnostics include `Loss/beta_kl`,
+are not part of archived Beta PPO. Beta diagnostics include `Loss/beta_kl`,
 `Loss/beta_concentration`, and `Loss/beta_sample_std`; per-corner noise logging
 reports the actual state-dependent Beta standard deviation.
 
@@ -828,7 +852,7 @@ CUDA_VISIBLE_DEVICES=0 python train.py \
   --run_name force_full_reference agent.resume=false
 ```
 
-The root launcher and `scripts/train_force*.sh` forward this option, including
+The root Python launcher forwards this option, including
 multi-GPU runs. `scripts/rsl_rl/play.py` and `scripts/rsl_rl/eval_wbc.py` accept
 the same flag; select the mode used for training. The contact evaluator and
 `scripts/eval_force_motion_suite.py` restore it automatically from the run's
@@ -1388,16 +1412,24 @@ With the `hybridmimic` environment active and W&B authenticated, launch a fresh
 run with W&B logging to the `hybrid_mimic` project:
 
 ```bash
-bash scripts/train_force.sh
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/training_list \
+  --num_envs 1024 --max_iterations 30000 --device cuda:0 --headless \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force agent.resume=false \
+  env.force_sampling.enabled=false env.rewards.action_change.weight=-0.15
 ```
 
-This launcher reads `retargeted_motion/training_list/` and sets
+This command reads `retargeted_motion/training_list/` and sets
 **1,024 environments, 30,000 PPO updates**, checkpoint saving
 every 500 updates, W&B logging to `hybrid_mimic`, run name
 `force`, and `agent.resume=false`. It enables full domain randomization and ends
 episodes at the clip boundary or failure, without a fixed-duration timeout.
-`train_labeled_force.sh` forwards to this launcher. Trailing arguments can
-override launcher settings. The source archive can be recreated where all
+Edit the explicit arguments to change these settings. The source archive can be recreated where all
 original local source files are available:
 
 ```bash
@@ -1828,7 +1860,7 @@ python scripts/eval_force_motion_suite.py --output outputs/force_contact_evaluat
 ```
 
 The default selects `logs/rsl_rl/force/` and evaluates its DR-trained policy
-under nominal physics. For Beta v1, add `--task Tracking-WBC-FORCE-T1-v1`; this selects
+under nominal physics. For archived Beta PPO, add `--task Tracking-WBC-FORCE-BETA-T1-v0`; this selects
 the newest checkpoint under `logs/rsl_rl/force_beta/`.
 For archived FORCE, use `--task Tracking-WBC-FORCE-LEGACY-T1-v0 --history` to select
 `logs/history/t1_wbc_force/`. Retired FORCE2 runs remain stored at their historical
@@ -2303,7 +2335,8 @@ python scripts/compare_tracking.py \
 ```
 
 The active tree contains `logs/rsl_rl/force/` for Gaussian v0 and
-`logs/rsl_rl/force_beta/` for Beta v1, plus historical
+`logs/rsl_rl/force_mpo/` for v1, `logs/rsl_rl/force_search/` for v2,
+`logs/rsl_rl/force_beta/` for archived Beta PPO, plus historical
 `logs/rsl_rl/t1_wbc_force2/` for all retained FORCE2 runs, and
 `logs/rsl_rl/t1_wbc_force2_dr/` for retained FORCE2-DR runs. Older task types
 are under `logs/history/`, with one final checkpoint per substantive run plus

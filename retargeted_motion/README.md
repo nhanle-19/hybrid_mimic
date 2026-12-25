@@ -28,13 +28,23 @@ hard16 suite remains unchanged. The prepared broad147 directories are Git-ignore
 and transferred separately; frozen recipes remain in `configs/`. File validation
 is not a guarantee that every motion will be learned.
 
-Use `CUDA_VISIBLE_DEVICES=0 bash scripts/train_force.sh` after activating
-`hybridmimic`. The launcher uses the December 9 QP/reward recipe with uniform
-clip draws for the first 5,000 PPO updates, followed by clip-length-weighted
-sampling. Extra foot-point weights and the policy-mean penalty are zero; the
-height guard is 25 cm. See [the complete preparation, launch and review instructions](../docs/force_broad147_restart.md).
+Use the direct `python train.py` command in
+[the preparation, launch and review instructions](../docs/force_broad147_restart.md)
+after activating `hybridmimic`. It uses the December 9 QP/reward recipe with the
+current -0.15 cap-change weight and uniform clip draws throughout training.
+Extra foot-point weights and the policy-mean penalty are zero; the height guard
+is 25 cm.
 
 ## Small FORCE training selection
+
+### Updated 30-motion comparison
+
+`training_showcase30_repaired_v1/` contains 30 updated NPZs copied from broad147
+using the historical showcase selection's source identities. Five clips have
+different lengths, including full dance recordings replacing the two excerpts.
+See its [manifest and direct Python training command](training_showcase30_repaired_v1/README.md)
+for Beta v1 with 3 GPUs, 2,048 environments per GPU, uniform motion selection,
+and the current -0.15 cap-change penalty.
 
 ### Focused 30-motion pilot
 
@@ -88,10 +98,20 @@ Start a fresh 7,000-iteration pilot with 4,096 environments on one exposed GPU:
 
 ```bash
 conda activate hybridmimic
-CUDA_VISIBLE_DEVICES=0 bash scripts/train_force_showcase30.sh
+export XDG_CACHE_HOME="$PWD/.cache"
+export WARP_CACHE_PATH="$XDG_CACHE_HOME/warp/1.5.0"
+mkdir -p "$WARP_CACHE_PATH"
+CUDA_VISIBLE_DEVICES=0 python train.py \
+  --task Tracking-WBC-FORCE-T1-v0 \
+  --motion_dir retargeted_motion/training_showcase30 \
+  --num_envs 4096 --max_iterations 7000 --device cuda:0 --headless \
+  --logger wandb --log_project_name hybrid_mimic \
+  --run_name force_showcase30_capchange015 \
+  agent.resume=false env.force_sampling.enabled=false \
+  env.rewards.action_change.weight=-0.15
 ```
 
-The launcher selects `Tracking-WBC-FORCE-T1-v0`, `cuda:0`, writable Warp caches,
+The command selects `Tracking-WBC-FORCE-T1-v0`, `cuda:0`, writable Warp caches,
 W&B (`--logger wandb --log_project_name hybrid_mimic`), and the fixed reward rate
 of 2.5 points/second: **0.05 alive reward per 50 Hz step**, independent of clip
 length. Failure costs 5% of the full selected clip's alive budget; grounded XY

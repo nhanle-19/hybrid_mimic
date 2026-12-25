@@ -190,6 +190,18 @@ def attach_onnx_metadata(env: ManagerBasedRLEnv, run_path: str, path: str, filen
                 'policy_output_range': [0., 1.],
                 'policy_action_transform_json': json.dumps(force_action.solver.action_transform),
             })
+        learning_method = getattr(getattr(env, 'cfg', None), 'force_learning_method', None)
+        if learning_method in ('hybrid_mpo', 'search_distill'):
+            memory = env.observation_manager.cfg.policy.previous_cap_memory
+            metadata.update(memory.func.export_metadata)
+            metadata.update({
+                'learning_method': learning_method,
+                'policy_distribution': 'Categorical_256_patterns_plus_repeat_and_latent_Normal',
+                'policy_inference': 'argmax_pattern_or_repeat_previous;active_caps=sigmoid(latent_mean);off_caps=0',
+                'policy_output_encoding': 'u=0_when_off_else_0.1+0.9*cap',
+                'policy_observation_normalization': 'embedded_except_last_9_previous_cap_memory_inputs',
+                'contact_measurements_required': True,
+            })
         if getattr(controller, 'learned_posture_gains', False):
             metadata.update({
                 'action_type': 'wbc_force_corner_force_limit_and_posture_gain_policy',

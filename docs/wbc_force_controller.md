@@ -1,11 +1,10 @@
 # Legacy WBC-FORCE: learned normal-force inequalities
 
-`Tracking-WBC-FORCE-T1-v1` adds bounded Beta sampling to PPO. Each sampled
-value `u` in `[0, 1]` decodes to `cap = clip((u - 0.1) / 0.9, 0, 1)`;
-the QP uses the same per-corner physical limit below. Thus `[0, 0.1]` gives
-exact zero. Inference returns the Beta mean before decoding. V1 supports
-fixed posture gains and requires fresh training; it keeps the −0.15
-cap-change penalty. See [launch and evaluation instructions](../README.md#force-v1-ppo-with-beta-sampling).
+`Tracking-WBC-FORCE-T1-v1` now uses Hybrid MPO, and v2 uses automatic
+sequence search with policy distillation. Both retain the eight-cap QP and
+fixed posture gains. See [learning methods and commands](force_learning_methods.md).
+Archived Beta PPO checkpoints use `Tracking-WBC-FORCE-BETA-T1-v0`; their
+bounded decoder remains `cap = clip((u - 0.1) / 0.9, 0, 1)`.
 Both FORCE2 versions and the DR alias are retired; their task registrations
 and training launcher are removed. The Gaussian equations below apply to v0
 and archived policies where indicated.
@@ -13,7 +12,7 @@ and archived policies where indicated.
 The default `Tracking-WBC-FORCE-T1-v0` uses domain randomization,
 sole-point/COM rewards and eight policy outputs with fixed posture gains.
 See [current FORCE training](../README.md#train-wbc-force) for its setup and
-`bash scripts/train_force.sh` launcher. New runs use `logs/rsl_rl/force/`.
+direct `python train.py` command. New runs use `logs/rsl_rl/force/`.
 This document describes the archived eight-output controller, available as
 `Tracking-WBC-FORCE-LEGACY-T1-v0` and `Tracking-WBC-FORCE-LEGACY-T1-Eval-v0`,
 plus the unchanged legacy standing/toy fixtures and historical measurements.
